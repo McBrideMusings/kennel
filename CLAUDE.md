@@ -7,7 +7,7 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   profile symlinks and share links, `record.go` keeps the links record of share links kennel
   made, `shareedit.go` holds `share add` and `share rm`, which
   rewrite config.toml through `tomledit.go`'s line editors (one share array, the `[copied]` table), `hooks.go` generates Codex and pi hook files from Claude's hook list,
-  `hookrun.go` is the `kennel hook` wrapper, `vault.go` holds the vault store and `kennel vault`, `vaultcopy.go` its install, rm, copy and update, `vaultls.go` its ls and unlink,
+  `hookrun.go` is the `kennel hook` wrapper, `vault.go` holds the vault store and `kennel vault`, `vaultcopy.go` its install, rm, copy and update, `vaultls.go` its ls and unlink, `vaultsync.go` its sync with the optional `[vault] home` git repository and `vault status`,
   `harness.go` is `kennel harness show`, which reads what Claude, Codex or pi gets in one scope,
   `recent.go` is `kennel harness recent`, the project picker's folders,
   `mcp.go` is `kennel mcp`, the stdio MCP server serving `app/harness.html` (marked and DOMPurify inlined from
@@ -20,7 +20,7 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   exception: it moves the original to the Trash and links the vault copy in its place.
   `vault update` replaces a copy's files only when they match the vault commit it records.
   `vault unlink` removes only a link into the vault, after the item's files are written beside it.
-- The vault's git calls always pass `--git-dir` and `--work-tree`; the vault has no `.git`
-  and no remote.
+- The vault's git calls always pass `--git-dir` and `--work-tree`; the vault has no `.git`;
+  its only remote is the optional `[vault] home`, which `vaultsync.go` alone talks to.
 - Tests run against a throwaway `HOME` and `KENNEL_CONFIG_DIR`, never the real config.
 - Verify with the `project-verify` skill; `admin test` is the build check.

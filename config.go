@@ -182,7 +182,13 @@ type rawShare struct {
 	Exclude []string   `toml:"exclude"`
 }
 
+// rawVault is the [vault] table; vaultRemote reads it on its own.
+type rawVault struct {
+	Home string `toml:"home"` // the git URL of the vault's home repository
+}
+
 type rawConfig struct {
+	Vault    rawVault                          `toml:"vault"`
 	Hooks    HooksOptIn                        `toml:"hooks"`
 	Shares   map[string]rawShare               `toml:"shares"`
 	Tools    map[string]rawTool                `toml:"tools"`

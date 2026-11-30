@@ -22,18 +22,21 @@ const vaultUsage = `usage:
   kennel vault update <path>                            bring a recorded copy to the item's last commit
   kennel vault unlink <path>                            replace a link to a vault item with a recorded copy
   kennel vault ls [--json]                              the vault's skills and snippets, and each recorded copy
+  kennel vault sync                                     merge with [vault] home and push; conflicts go to .conflicts/<host>/
+  kennel vault status [--json]                          commits ahead of and behind home, and each conflict copy (no network)
   kennel vault commit --session <id> --harness <h> <file>   commit one vault file an agent edited
   kennel vault hook                                     the edit hook: commit the file a PostToolUse payload on stdin names, when it is in the vault
   kennel vault log <item>                               the item's commits
   kennel vault show <item>[@<rev>]                      the item's files at a commit`
 
-// A vault holds skills (skills/<name>/) and snippets (snippets/<name>.md) on
-// this Mac. Its history is a git repository kept beside it in vault.git, so
-// the vault folder holds no .git; every git call names both directories. It
-// never has a remote.
+// A vault holds skills (skills/<name>/), snippets (snippets/<name>.md) and
+// hook scripts (hooks/<name>). Its history is a git repository kept beside it
+// in vault.git, so the vault folder holds no .git; every git call names both
+// directories. With [vault] home set it syncs with that one repository.
 type vault struct {
 	dir    string // the files
 	gitDir string // git's data
+	remote string // [vault] home, "" for a vault that never syncs
 }
 
 // vaultLock holds the open lock file so the lock lasts the whole command.
@@ -74,12 +77,29 @@ func openVault() (*vault, error) {
 		return nil, err
 	}
 	vaultLock = lock
+	if v.remote, err = vaultRemote(); err != nil {
+		return nil, err
+	}
 	if _, err := v.git("rev-parse", "-q", "--verify", "HEAD"); err == nil {
 		return v, nil
 	}
 	if _, err := os.Stat(filepath.Join(v.gitDir, "HEAD")); err != nil {
 		if _, err := v.git("init", "-q", "-b", "main"); err != nil {
 			return nil, err
+		}
+	}
+	// A vault made on a machine whose config names a home starts from home's
+	// history, so its first sync shares an ancestor with every other machine.
+	if v.remote != "" {
+		if err := v.fetch(); err != nil {
+			return nil, fmt.Errorf("vault not created: %v", err)
+		}
+		if _, err := v.git("rev-parse", "-q", "--verify", homeRef); err == nil {
+			if _, err := v.git("reset", "-q", "--hard", homeRef); err != nil {
+				return nil, err
+			}
+			logf("vault created from home %s: %s", v.remote, v.dir)
+			return v, nil
 		}
 	}
 	if _, err := v.git("commit", "-q", "--allow-empty", "-m", "create the vault"); err != nil {
@@ -89,28 +109,37 @@ func openVault() (*vault, error) {
 	return v, nil
 }
 
+// lockVault and unlockVault take and drop the vault lock openVault holds, so
+// sync can leave it free while it waits on the network.
+func lockVault() error   { return syscall.Flock(int(vaultLock.Fd()), syscall.LOCK_EX) }
+func unlockVault() error { return syscall.Flock(int(vaultLock.Fd()), syscall.LOCK_UN) }
+
 // git runs one git command against the vault. It sets its own identity and
 // turns off the user's hooks, excludes file and signing, and drops GIT_*
 // variables a calling hook may have set, so only the vault's own state
 // decides what happens.
-func (v *vault) git(args ...string) (string, error) {
-	return runGit(v.dir, []string{
+func (v *vault) git(args ...string) (string, error) { return v.gitWith(nil, args...) }
+
+// gitWith is git with extra global options, such as netArgs.
+func (v *vault) gitWith(opts []string, args ...string) (string, error) {
+	return runGit(v.dir, append([]string{
 		"--git-dir=" + v.gitDir, "--work-tree=" + v.dir,
 		"-c", "user.name=kennel", "-c", "user.email=kennel@localhost",
 		"-c", "core.hooksPath=/dev/null", "-c", "core.excludesFile=/dev/null",
 		"-c", "commit.gpgsign=false",
-	}, args...)
+	}, opts...), args...)
 }
 
 // stage stages every change under paths, or the whole vault when none are
 // given. It is the vault's one ignore policy: -f so a .gitignore inside an
 // item never keeps its files out, and a pathspec that leaves out the
-// .DS_Store Finder drops into every folder it opens.
+// .DS_Store Finder drops into every folder it opens and the .conflicts folder
+// sync writes, which stays on this machine.
 func (v *vault) stage(paths ...string) error {
 	if len(paths) == 0 {
 		paths = []string{"."}
 	}
-	_, err := v.git(append(append([]string{"add", "-A", "-f", "--"}, paths...), ":(exclude,glob)**/.DS_Store")...)
+	_, err := v.git(append(append([]string{"add", "-A", "-f", "--"}, paths...), ":(exclude,glob)**/.DS_Store", ":(exclude)"+conflictsDir)...)
 	return err
 }
 
@@ -173,12 +202,12 @@ func (v *vault) item(arg string) (string, error) {
 		}
 		return rel, nil
 	}
-	for _, rel := range []string{filepath.Join("skills", arg), filepath.Join("snippets", arg+".md")} {
+	for _, rel := range []string{filepath.Join("skills", arg), filepath.Join("snippets", arg+".md"), filepath.Join("hooks", arg)} {
 		if _, err := os.Lstat(filepath.Join(v.dir, rel)); err == nil {
 			return rel, nil
 		}
 	}
-	return "", fmt.Errorf("no skill or snippet named %s in %s", arg, tilde(v.dir))
+	return "", fmt.Errorf("no skill, snippet or hook named %s in %s", arg, tilde(v.dir))
 }
 
 func cmdVault(args []string) int {
@@ -188,15 +217,32 @@ func cmdVault(args []string) int {
 	if args[0] == "hook" {
 		return vaultHook(args[1:])
 	}
+	if len(args) == 2 && args[0] == "sync" && args[1] == "--coalesce" {
+		return vaultSyncCoalesced()
+	}
 	v, err := openVault()
 	if err != nil {
 		return failf("%v", err)
 	}
 	sub, args := args[0], args[1:]
-	if sub == "commit" {
+	switch sub {
+	case "commit":
 		return vaultCommit(v, args)
+	case "status":
+		return vaultStatus(v, args)
+	case "sync":
+		if len(args) != 0 {
+			return failf("usage: kennel vault sync")
+		}
+		if v.remote == "" {
+			return failf("no [vault] home in %s", tilde(configPath()))
+		}
+		if err := v.sync(true); err != nil {
+			return failf("%v", err)
+		}
+		return 0
 	}
-	if err := v.sweep(); err != nil {
+	if err := v.sync(false); err != nil {
 		return failf("%v", err)
 	}
 	switch sub {
@@ -452,6 +498,10 @@ func vaultCommit(v *vault, args []string) int {
 	}
 	if cerr != nil {
 		return failf("%v", cerr)
+	}
+	// An edit never waits on the network: the sync runs in its own process.
+	if v.remote != "" {
+		startSync()
 	}
 	return 0
 }

@@ -182,10 +182,28 @@ rewrite changes the call's input.
 
 ## Vault
 
-The vault keeps skills and snippets on this Mac, with every change committed. It lives in
+The vault keeps skills, snippets and hook scripts, with every change committed. It lives in
 `~/.local/share/kennel/` (`$XDG_DATA_HOME/kennel/` when set): the files in `vault/`
-(`skills/<name>/`, `snippets/<name>.md`) and their history in `vault.git/` beside it, so
-the folder holds no `.git`. The repository has no remote.
+(`skills/<name>/`, `snippets/<name>.md`, `hooks/<name>`) and their history in `vault.git/`
+beside it, so the folder holds no `.git`.
+
+With a home set, every machine's vault syncs with one git repository, such as a bare
+repository on an always-on machine:
+
+```toml
+[vault]
+home = "agent:.local/share/kennel/home.git"   # any git URL; no key = the vault never syncs
+```
+
+`kennel vault sync` commits local changes, merges home's `main` and pushes. Every other vault
+command syncs first, and an edit committed by the edit hook starts a sync in the background,
+so an agent's edit never waits on the network. A vault created on a machine whose config names
+a home starts from home's history. When home is unreachable the local commits stay and the
+next sync sends them; `vault sync` itself exits 1, other commands carry on. When two machines
+changed the same lines of a file, home's version stays in place and this machine's goes to
+`vault/.conflicts/<host>/<path>` (`.1`, `.2` … for later ones), which is never committed; a
+file deleted on one side and edited on the other keeps the edit. A vault that already had
+files before its home was set shares no history with home, and sync refuses it.
 
 | Command | Does |
 | --- | --- |
@@ -196,6 +214,8 @@ the folder holds no `.git`. The repository has no remote.
 | `kennel vault update <path>` | rewrites a recorded copy to the item's last commit and its `[copied]` sha; refuses a copy whose files differ from the commit it records |
 | `kennel vault unlink <path>` | replaces a link to a vault item with the item's files at its last commit and records it in `[copied]`, so it updates like a copy |
 | `kennel vault ls [--json]` | the vault's skills and snippets, and each `[copied]` copy with the item's last commit; a copy the vault moved ahead of names its `update` command |
+| `kennel vault sync` | merges with `[vault] home` and pushes; prints each conflict copy |
+| `kennel vault status [--json]` | commits ahead of and behind home as of the last sync, and each file under `.conflicts/`; never reaches the network |
 | `kennel vault log <item>` | the item's commits: short sha, time, message |
 | `kennel vault show <item>[@<rev>]` | the item at a commit: a file's text, or each file of a skill under a `==> path <==` header |
 | `kennel vault commit --session <id> --harness <h> <file>` | commits one file an agent edited, naming the harness and session |

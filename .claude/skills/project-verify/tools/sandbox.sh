@@ -148,6 +148,26 @@ check "vault commit names the harness and session" bash -c "'$BIN' vault commit 
 check "vault add refuses a link" bash -c "! '$BIN' vault add '$S/.claude/skills/recomp' 2>/dev/null"
 check "vault add logged" grep -q 'vault add: linked .*/.claude/skills/recomp -> ' "$S/.local/state/kennel/kennel.log"
 
+# Sync: this vault seeds an empty home, machine b starts from it, an edit's
+# background sync reaches home, a same-line conflict keeps both sides.
+HOMEGIT="$S/home.git"
+git init -q --bare -b main "$HOMEGIT"
+cp "$KENNEL_CONFIG_DIR/config.toml" "$S/config.novault"
+printf '\n[vault]\nhome = "%s"\n' "$HOMEGIT" >> "$KENNEL_CONFIG_DIR/config.toml"
+check "vault sync seeds an empty home" bash -c "'$BIN' vault sync && git --git-dir='$HOMEGIT' ls-tree -r --name-only main | grep -qx skills/recomp/SKILL.md"
+check "a new machine's vault starts from home" bash -c "XDG_DATA_HOME='$S/b' '$BIN' vault ls | grep -q recomp && test -f '$S/b/kennel/vault/skills/recomp/SKILL.md'"
+echo "from b" >> "$S/b/kennel/vault/skills/recomp/SKILL.md"
+check "an edit's background sync reaches home" bash -c "XDG_DATA_HOME='$S/b' '$BIN' vault commit --session s2 --harness claude '$S/b/kennel/vault/skills/recomp/SKILL.md' && for i in \$(seq 50); do git --git-dir='$HOMEGIT' show main:skills/recomp/SKILL.md | grep -q 'from b' && exit 0; sleep 0.1; done; exit 1"
+printf 'a line\n' > "$V/vault/skills/recomp/SKILL.md"
+printf 'b line\n' > "$S/b/kennel/vault/skills/recomp/SKILL.md"
+check "same-line edits: home's kept, this machine's saved" bash -c "XDG_DATA_HOME='$S/b' '$BIN' vault sync >/dev/null && '$BIN' vault sync 2>&1 | grep -q 'conflict in skills/recomp/SKILL.md' && test \"\$(cat '$V/vault/skills/recomp/SKILL.md')\" = 'b line' && grep -qx 'a line' '$V'/vault/.conflicts/*/skills/recomp/SKILL.md"
+check "status lists the conflict copy without the network" bash -c "'$BIN' vault status | grep -q '^conflict copy .conflicts/.*/skills/recomp/SKILL.md'"
+check "home never holds .conflicts" bash -c "! git --git-dir='$HOMEGIT' ls-tree -r --name-only main | grep -q '^.conflicts'"
+sed -i '' "s|^home = .*|home = \"$S/missing.git\"|" "$KENNEL_CONFIG_DIR/config.toml"
+check "home unreachable: other commands carry on, vault sync exits 1" bash -c "'$BIN' vault ls >/dev/null 2>&1 && ! '$BIN' vault sync 2>/dev/null"
+check "sync logged" grep -q 'vault sync: .* pulled [0-9]* commits, pushed [0-9]*' "$S/.local/state/kennel/kennel.log"
+cp "$S/config.novault" "$KENNEL_CONFIG_DIR/config.toml"
+
 mcp() { # mcp <last id> <request JSON>...: one stdio session into $S/mcp.out, initialize first;
   # replies come in any order, so stdin stays open until ids 1 to <last> are all in the file, up to 30 seconds
   local last=$1; shift
