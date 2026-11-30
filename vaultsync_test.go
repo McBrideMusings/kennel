@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -78,6 +79,8 @@ func (w *syncWorld) gitIn(dir string, args ...string) string {
 
 func (w *syncWorld) homeFiles() string { return w.gitIn("", "--git-dir="+w.bare, "ls-tree", "-r", "--name-only", "main") }
 
+func syscallFlockEx(f *os.File) error { return syscall.Flock(int(f.Fd()), syscall.LOCK_EX) }
+
 func hostShort() string {
 	h, _ := os.Hostname()
 	h, _, _ = strings.Cut(h, ".")
@@ -106,19 +109,23 @@ func TestVaultSyncPropagatesAndSurvivesOffline(t *testing.T) {
 	if _, code := vaultRun(t, "sync"); code != 1 {
 		t.Fatalf("explicit sync with home unreachable exited %d, want 1", code)
 	}
+	w.write("a", "skills/x/SKILL.md", "one\ntwo\nthree\n", 0o644)
+	if out, code := vaultRun(t, "status"); code != 0 || !strings.Contains(out, "2 ahead, 0 behind") {
+		t.Fatalf("status text offline = %d %q, want 2 ahead", code, out)
+	}
 	out, code := vaultRun(t, "status", "--json")
 	var st struct {
 		Synced bool `json:"synced"`
 		Ahead  int  `json:"ahead"`
 	}
-	if code != 0 || json.Unmarshal([]byte(out), &st) != nil || !st.Synced || st.Ahead != 1 {
-		t.Fatalf("status offline = %d %s, want synced with 1 ahead", code, out)
+	if code != 0 || json.Unmarshal([]byte(out), &st) != nil || !st.Synced || st.Ahead != 2 {
+		t.Fatalf("status offline = %d %s, want synced with 2 ahead", code, out)
 	}
 
 	w.setHome(w.bare)
 	w.sync("a")
 	w.sync("b")
-	if got := w.read("b", "skills/x/SKILL.md"); got != "one\ntwo\n" {
+	if got := w.read("b", "skills/x/SKILL.md"); got != "one\ntwo\nthree\n" {
 		t.Fatalf("b reads %q after home came back", got)
 	}
 	w.on("a")
@@ -297,6 +304,55 @@ func TestVaultSyncRefusesUnrelatedHistory(t *testing.T) {
 	}
 	if w.read("b", "skills/mine/SKILL.md") != "mine\n" || strings.Contains(w.homeFiles(), "skills/mine") {
 		t.Fatal("the refused sync changed something")
+	}
+}
+
+// Status before any sync: a vault with no home says it never syncs; one whose
+// home was never reached counts its local commits.
+func TestVaultStatusText(t *testing.T) {
+	w := newSyncWorld(t)
+	os.WriteFile(filepath.Join(w.h, ".cfg", "config.toml"), nil, 0o644)
+	w.on("a")
+	if out, _ := vaultRun(t, "status"); !strings.Contains(out, "no [vault] home: this vault never syncs") {
+		t.Fatalf("status with no home = %q", out)
+	}
+	w.setHome(filepath.Join(w.h, "missing.git"))
+	w.on("b")
+	if _, code := vaultRun(t, "status"); code == 0 {
+		t.Fatal("a new vault was created while its home was unreachable")
+	}
+}
+
+// Two background syncers: the second finds the sync lock taken and leaves
+// the pending mark; the holder, or the next syncer, picks it up.
+func TestVaultSyncCoalescesBackgroundSyncs(t *testing.T) {
+	w := newSyncWorld(t)
+	w.sync("a")
+	w.write("a", "skills/x/SKILL.md", "a\n", 0o644)
+	w.on("a")
+	lock, err := os.OpenFile(syncLockPath(), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscallFlockEx(lock); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(syncPendingPath(), nil, 0o644)
+	if _, code := vaultRun(t, "sync", "--coalesce"); code != 0 {
+		t.Fatal("a second syncer failed instead of leaving")
+	}
+	if _, err := os.Stat(syncPendingPath()); err != nil {
+		t.Fatal("the second syncer cleared a mark it did not act on")
+	}
+	if strings.Contains(w.homeFiles(), "skills/x") {
+		t.Fatal("the second syncer pushed while another held the lock")
+	}
+	lock.Close()
+	if _, code := vaultRun(t, "sync", "--coalesce"); code != 0 {
+		t.Fatal("the syncer failed once the lock was free")
+	}
+	if _, err := os.Stat(syncPendingPath()); err == nil || !strings.Contains(w.homeFiles(), "skills/x/SKILL.md") {
+		t.Fatal("the pending sync never ran")
 	}
 }
 
