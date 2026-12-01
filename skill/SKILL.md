@@ -1,0 +1,54 @@
+---
+name: kennel
+description: How kennel manages this machine's coding-agent setup — which profile a folder routes to, the vault of synced skills and hooks, and the hooks kennel writes into Claude, Codex and pi. Read before editing a skill or hook that is a link into ~/.local/share/kennel/vault, before moving or deleting anything under a harness's skills folder, and when a skill, hook or profile is missing or wrong.
+---
+
+<!-- written by kennel setup apply, which replaces this file -->
+
+# kennel
+
+kennel routes each folder to a coding-agent profile and keeps one vault of skills, snippets
+and hook scripts that syncs between machines. `kennel help` prints every command.
+
+## The vault
+
+- The vault is `~/.local/share/kennel/vault`, a git work tree whose git dir is
+  `~/.local/share/kennel/vault.git` (there is no `.git` inside the vault folder).
+- A skill in `~/.claude/skills`, `~/.codex/skills` or `~/.pi/agent/skills` that is a
+  symlink into the vault is a vault item. Edit it through the link like any file: kennel's
+  edit hook commits each edit and syncs it. Never copy it out, replace the link with a
+  folder, or run git in the vault yourself.
+- Only items linked on purpose sync. A real folder beside the links belongs to this machine
+  or to another app; kennel leaves it alone, and so should you.
+- `kennel vault ls` lists the items and each recorded copy; `kennel vault log <item>` and
+  `kennel vault show <item>@<rev>` read an item's history.
+- `kennel vault install <item> <claude|codex|pi> [--project <dir>]` links an item into a
+  harness. `kennel vault add <path>` moves a skill folder or snippet into the vault and links
+  it back. `kennel vault rm <item>` removes an item no link points at.
+
+## Syncing
+
+- `[vault] home` in `~/.config/kennel/config.toml` names the one home repository every
+  machine syncs with. `kennel vault sync` merges home's commits and pushes this machine's.
+  It also runs at every session start and after every vault edit.
+- `kennel vault status` reports commits ahead of and behind home without the network, and
+  lists conflict copies.
+- When two machines changed the same file, home's version stays in place and this machine's
+  goes to `vault/.conflicts/<host>/<path>`. Merge it by hand into the item, then delete the
+  conflict copy; conflict copies are never committed.
+
+## Routes and profiles
+
+- `kennel use <profile>` routes the current folder's repo for a day; `kennel which [dir]`
+  prints the profile and homes a folder gets. The shell hook applies it on every `cd`.
+- `kennel harness show <skills|guidance|permissions|hooks|mcp> [--scope global|<dir>]
+  [--harness claude|codex|pi]` prints what one harness gets in a scope.
+
+## Setup and health
+
+- `kennel setup apply` writes kennel's own wiring: its hooks in Claude's settings.json, the
+  Codex hooks.json and pi extension that `[hooks]` in the config opts into, and this skill
+  into each harness found on the machine. `kennel setup plan` shows what it would change.
+- `kennel doctor` checks the config, links, shares, routes, the vault and setup, and names
+  the command that fixes each problem. Run it first when something kennel manages looks
+  wrong.

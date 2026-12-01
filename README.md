@@ -134,10 +134,27 @@ Like `link`, `share apply` never moves or deletes a file: a real file or directo
 link goes is reported as blocked and left alone. Profile homes need nothing extra, since
 `~/.codex-work/AGENTS.md` links to `~/.codex/AGENTS.md`, which follows the share.
 
-## Hooks
+## Setup
+
+`kennel setup apply` writes kennel's own wiring, and `kennel setup plan` shows what it would
+change. Run it on every machine; a second run with nothing new rewrites nothing.
+
+- **Claude's hooks.** In `<claude base>/settings.json`, a `PostToolUse` group on
+  `Edit|Write|MultiEdit` runs `kennel vault hook`, and, when `[vault] home` is set, a
+  `SessionStart` group runs `kennel vault sync`. Setup owns every handler whose command runs
+  `kennel vault hook` or `kennel vault sync`, under any path to the binary, and replaces them
+  with its own; every other key, event and group keeps its place.
+- **Codex's and pi's hooks**, as the `[hooks]` table below opts in. kennel's own two
+  handlers go to both: the edit hook as an adapter, the sync as portable.
+- **The kennel skill.** `skills/kennel/SKILL.md` in the global skills folder of each harness
+  whose home exists on this machine: how routes, the vault, sync and setup work. The text
+  ships inside the binary, so it always matches this version's commands. Setup leaves a
+  `skills/kennel` that is a link alone and reports it.
+
+`kennel doctor`'s Setup section reports each of these files as current or out of date.
 
 An optional `[hooks]` table runs Claude Code's hook scripts under Codex and pi too. With
-neither key set, `kennel hooks apply` writes nothing.
+neither key set, setup writes no Codex or pi hook file.
 
 ```toml
 [hooks]
@@ -149,7 +166,7 @@ Without a `[tools.pi]` block the pi extension goes in `$PI_CODING_AGENT_DIR` whe
 sets it, else `~/.pi/agent`. A profile home sees the generated file only when the base entry
 holding it, `hooks.json` for Codex or `extensions` for pi, is in the shared list that home
 uses;
-`hooks plan` and `hooks apply` name each profile home that misses it and exit 1.
+`setup plan` and `setup apply` name each profile home that misses it and exit 1.
 
 A script in `<claude base>/hooks/` leaves Claude only when one of its first 20 lines is a
 tag; a script with none is claude-only:
@@ -161,13 +178,13 @@ tag; a script with none is claude-only:
 
 | Command | Does |
 | --- | --- |
-| `kennel hooks plan` | prints every wired Claude hook, its tag and where it goes, and whether each file would change |
-| `kennel hooks apply` | writes the files the opt-in names, only when their bytes change |
-| `kennel hooks list codex\|pi` | the shared hooks as JSON; the pi extension reads this when pi starts |
+| `kennel setup plan` | prints every wired Claude hook, its tag and where it goes, and whether each file setup owns would change |
+| `kennel setup apply` | writes each file setup owns, only when its bytes change |
+| `kennel setup list codex\|pi` | the shared hooks as JSON; the pi extension reads this when pi starts |
 | `kennel hook codex\|pi -- <cmd>` | runs one hook on that tool's payload; every generated entry calls it |
 
 In Codex's `hooks.json`, apply replaces only handlers whose command points into Claude's
-hooks directory; every other tool's group stays where it was, and generated groups follow
+hooks directory or runs kennel's own vault commands; every other tool's group stays where it was, and generated groups follow
 in `settings.json` order. Codex skips a new or changed entry until it is trusted in `/hooks`,
 and keys trust by file, event, group index and handler index, so the first apply asks for
 trust once and an unchanged apply rewrites nothing.
@@ -231,17 +248,10 @@ made, recorded in `~/.local/state/kennel/vault-links`. A copy is plain files a p
 commits; `update` replaces them only when they match the recorded commit, so it never
 loses an edit.
 
-`hooks/kennel-vault-commit.sh` in this repo is the edit hook as a Claude hook script, tagged
-`# kennel-hook: adapter`. Put it in `<claude base>/hooks/` and wire it in `settings.json`:
-
-```json
-"PostToolUse": [{"matcher": "Edit|Write|MultiEdit", "hooks": [{"type": "command", "command": "~/.claude/hooks/kennel-vault-commit.sh", "timeout": 10}]}]
-```
-
-`kennel hooks apply` then carries it to Codex (matching `apply_patch` too, one call per
-file) and pi. `kennel hook` sets `KENNEL_HARNESS` to `codex` or `pi`, which the commit
-message names; under Claude it is `claude`. pi's payload carries no session id, so its
-commits say `session unknown`.
+The edit hook is `kennel vault hook`, which `kennel setup apply` wires into Claude, Codex
+(matching `apply_patch` too, one call per file) and pi. `kennel hook` sets `KENNEL_HARNESS`
+to `codex` or `pi`, which the commit message names beside the session id; under Claude it
+is `claude`.
 
 ## Reading what a harness gets
 

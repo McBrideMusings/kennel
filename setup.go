@@ -1,0 +1,397 @@
+package main
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// kennelSkill is the skill setup writes into every harness found here; it
+// ships in the binary so it always describes this version's commands.
+//
+//go:embed skill/SKILL.md
+var kennelSkill []byte
+
+// skillMarker is a line in kennelSkill; a SKILL.md without it is someone
+// else's, and setup never overwrites it.
+const skillMarker = "<!-- written by kennel setup apply, which replaces this file -->"
+
+const setupUsage = "usage: kennel setup plan|apply | kennel setup list codex|pi"
+
+// kennelHookTimeout is the seconds Claude gives kennel's own hooks; a sync
+// against an unreachable home gives up on its own well inside it.
+const kennelHookTimeout = 30
+
+// setupOutput is one file setup writes and what is on disk now. Problem,
+// when set, is why setup leaves the file alone.
+type setupOutput struct {
+	Target  string
+	Path    string
+	Want    []byte
+	Current []byte
+	Exists  bool
+	Problem string
+}
+
+func (o setupOutput) changed() bool {
+	return o.Problem == "" && (!o.Exists || !bytes.Equal(o.Want, o.Current))
+}
+
+// kennelHookGroup is one group of kennel's own handlers in settings.json.
+type kennelHookGroup struct {
+	Matcher string         `json:"matcher,omitempty"`
+	Hooks   []codexHandler `json:"hooks"`
+}
+
+// kennelClaudeHooks are the handlers kennel owns in Claude's settings.json:
+// the edit hook always, the session-start sync only when a home is set.
+func kennelClaudeHooks(exe string, sync bool) map[string]kennelHookGroup {
+	run := func(args string) []codexHandler {
+		return []codexHandler{{Type: "command", Command: shellQuote(exe) + " " + args, Timeout: kennelHookTimeout}}
+	}
+	out := map[string]kennelHookGroup{"PostToolUse": {Matcher: "Edit|Write|MultiEdit", Hooks: run("vault hook")}}
+	if sync {
+		out["SessionStart"] = kennelHookGroup{Hooks: run("vault sync")}
+	}
+	return out
+}
+
+// claudeSettingsJSON returns settings.json with every handler kennel owns
+// replaced by kennelClaudeHooks, appended last in its event. Every other key,
+// event and group keeps its place and bytes; the result is indented two
+// spaces. When nothing differs but whitespace, current comes back unchanged.
+func claudeSettingsJSON(current []byte, exe string, sync bool) ([]byte, error) {
+	src := bytes.TrimSpace(current)
+	if len(src) == 0 {
+		src = []byte("{}")
+	}
+	top := map[string]json.RawMessage{}
+	if err := json.Unmarshal(src, &top); err != nil {
+		return nil, err
+	}
+	keys, err := objectKeys(src, "")
+	if err != nil {
+		return nil, err
+	}
+	events := map[string][]json.RawMessage{}
+	var evOrder []string
+	if raw, ok := top["hooks"]; ok {
+		if err := json.Unmarshal(raw, &events); err != nil {
+			return nil, fmt.Errorf("hooks: %v", err)
+		}
+		if evOrder, err = objectKeys(src, "hooks"); err != nil {
+			return nil, err
+		}
+	} else {
+		keys = append(keys, "hooks")
+	}
+	for _, ev := range evOrder {
+		var kept []json.RawMessage
+		emptied := false
+		for _, raw := range events[ev] {
+			var g map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &g); err != nil {
+				return nil, fmt.Errorf("hooks %s: %v", ev, err)
+			}
+			var hs []json.RawMessage
+			if err := json.Unmarshal(g["hooks"], &hs); err != nil && g["hooks"] != nil {
+				return nil, fmt.Errorf("hooks %s: %v", ev, err)
+			}
+			var keep []json.RawMessage
+			for _, h := range hs {
+				var c struct {
+					Command string `json:"command"`
+				}
+				json.Unmarshal(h, &c)
+				if !kennelOwn(c.Command) {
+					keep = append(keep, h)
+				}
+			}
+			switch {
+			case len(keep) == len(hs):
+				kept = append(kept, raw)
+			case len(keep) == 0:
+				emptied = true
+			default:
+				g["hooks"], _ = marshalRaw(keep)
+				b, _ := marshalRaw(g)
+				kept = append(kept, b)
+			}
+		}
+		if len(kept) == 0 && emptied {
+			delete(events, ev)
+			continue
+		}
+		events[ev] = kept
+	}
+	for _, ev := range []string{"SessionStart", "PostToolUse"} {
+		g, ok := kennelClaudeHooks(exe, sync)[ev]
+		if !ok {
+			continue
+		}
+		if !slices.Contains(evOrder, ev) {
+			evOrder = append(evOrder, ev)
+		}
+		b, _ := marshalRaw(g)
+		events[ev] = append(events[ev], b)
+	}
+
+	var hooks bytes.Buffer
+	hooks.WriteByte('{')
+	n := 0
+	for _, ev := range evOrder {
+		groups, ok := events[ev]
+		if !ok {
+			continue
+		}
+		if n > 0 {
+			hooks.WriteByte(',')
+		}
+		n++
+		k, _ := marshalRaw(ev)
+		hooks.Write(k)
+		hooks.WriteString(":[")
+		for i, g := range groups {
+			if i > 0 {
+				hooks.WriteByte(',')
+			}
+			hooks.Write(g)
+		}
+		hooks.WriteByte(']')
+	}
+	hooks.WriteByte('}')
+	top["hooks"] = hooks.Bytes()
+
+	var flat bytes.Buffer
+	flat.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			flat.WriteByte(',')
+		}
+		kb, _ := marshalRaw(k)
+		flat.Write(kb)
+		flat.WriteByte(':')
+		flat.Write(top[k])
+	}
+	flat.WriteByte('}')
+	var out bytes.Buffer
+	if err := json.Indent(&out, flat.Bytes(), "", "  "); err != nil {
+		return nil, err
+	}
+	out.WriteByte('\n')
+	var was bytes.Buffer
+	if json.Indent(&was, src, "", "  ") == nil && bytes.Equal(append(was.Bytes(), '\n'), out.Bytes()) {
+		return current, nil
+	}
+	return out.Bytes(), nil
+}
+
+// skillOutputs are the kennel skill's SKILL.md in the global skills folder of
+// every harness whose home exists on this machine.
+func skillOutputs(cfg *Config) []setupOutput {
+	var out []setupOutput
+	for _, h := range harnessNames {
+		if !isDir(toolBase(cfg, h)) {
+			continue
+		}
+		sc, err := resolveScope(cfg, "global", h)
+		if err != nil {
+			out = append(out, setupOutput{Target: h + " skill", Problem: err.Error()})
+			continue
+		}
+		dir := filepath.Join(sc.skillDirs("global")[0], "kennel")
+		o := setupOutput{Target: h + " skill", Path: filepath.Join(dir, "SKILL.md"), Want: kennelSkill}
+		if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			o.Problem = "is a link, not kennel's own folder; setup leaves it"
+			out = append(out, o)
+			continue
+		}
+		cur, err := os.ReadFile(o.Path)
+		switch {
+		case err != nil && !errors.Is(err, os.ErrNotExist):
+			o.Problem = err.Error()
+		case err == nil && !bytes.Contains(cur, []byte(skillMarker)):
+			o.Problem = "was not written by kennel setup; setup leaves it"
+		}
+		o.Current, o.Exists = cur, err == nil
+		out = append(out, o)
+	}
+	return out
+}
+
+// planSetup computes every file setup owns. It writes nothing. Codex's and
+// pi's hooks come from settings.json as setup would leave it, so one apply
+// carries kennel's own handlers through to both.
+func planSetup(cfg *Config, exe string) ([]setupOutput, []hookHandler, error) {
+	var out []setupOutput
+	var handlers []hookHandler
+	// No Claude home here: setup writes no settings.json, and Codex and pi
+	// get no Claude hooks to share.
+	if isDir(toolBase(cfg, "claude")) {
+		path := claudeSettingsPath(cfg)
+		cur, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, err
+		}
+		exists := err == nil
+		remote, err := vaultRemote()
+		if err != nil {
+			return nil, nil, err
+		}
+		want, err := claudeSettingsJSON(cur, exe, remote != "")
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %v", tilde(path), err)
+		}
+		out = append(out, setupOutput{Target: "claude hooks", Path: path, Want: want, Current: cur, Exists: exists})
+		if handlers, err = parseClaudeHooks(cfg, want); err != nil {
+			return nil, nil, err
+		}
+	}
+	if cfg.Hooks.Codex {
+		path := codexHooksPath(cfg)
+		cur, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, err
+		}
+		exists := err == nil
+		want, err := codexHooksJSON(cur, handlers, hooksDir(cfg), exe)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %v", path, err)
+		}
+		out = append(out, setupOutput{Target: "codex hooks", Path: path, Want: want, Current: cur, Exists: exists})
+	}
+	if cfg.Hooks.Pi {
+		path := piExtensionPath(cfg)
+		cur, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, err
+		}
+		out = append(out, setupOutput{Target: "pi hooks", Path: path, Want: piExtension(exe), Current: cur, Exists: err == nil})
+	}
+	out = append(out, skillOutputs(cfg)...)
+	return out, handlers, nil
+}
+
+func cmdSetup(cfg *Config, args []string) int {
+	if len(args) == 0 || (args[0] != "plan" && args[0] != "apply" && args[0] != "list") {
+		return failf(setupUsage)
+	}
+	exe, err := selfPath()
+	if err != nil {
+		return failf("%v", err)
+	}
+	if args[0] == "list" {
+		if len(args) != 2 || (args[1] != "codex" && args[1] != "pi") {
+			return failf(setupUsage)
+		}
+		handlers, err := readClaudeHooks(cfg)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return failf("%v", err)
+		}
+		type item struct {
+			Event   string `json:"event"`
+			Matcher string `json:"matcher"`
+			Command string `json:"command"`
+			Script  string `json:"script"`
+			Tag     string `json:"tag"`
+		}
+		items := []item{}
+		for _, h := range handlers {
+			if h.shared(args[1]) {
+				items = append(items, item{h.Event, h.Matcher, h.wrapped(exe, args[1]), h.Script, h.Tag})
+			}
+		}
+		b, _ := json.MarshalIndent(items, "", "  ")
+		fmt.Println(string(b))
+		return 0
+	}
+	outs, handlers, err := planSetup(cfg, exe)
+	if err != nil {
+		return failf("%v", err)
+	}
+	if args[0] == "plan" {
+		return setupPlan(cfg, outs, handlers)
+	}
+	problems := 0
+	for _, o := range outs {
+		switch {
+		case o.Problem != "":
+			fmt.Fprintf(os.Stderr, "kennel: %s %s %s\n", o.Target, tilde(o.Path), o.Problem)
+			problems++
+			continue
+		case !o.changed():
+			fmt.Printf("unchanged %-12s %s\n", o.Target, tilde(o.Path))
+			continue
+		}
+		if err := writeAtomic(o.Path, o.Want); err != nil {
+			return failf("write %s: %v", o.Path, err)
+		}
+		logf("setup: wrote %s for %s (%d bytes)", o.Path, o.Target, len(o.Want))
+		fmt.Printf("wrote     %-12s %s\n", o.Target, tilde(o.Path))
+		if o.Target == "codex hooks" {
+			fmt.Println("          new or changed entries run once trusted in Codex's /hooks")
+		}
+	}
+	if code := reportUnshared(cfg); code != 0 || problems > 0 {
+		return 1
+	}
+	return 0
+}
+
+func setupPlan(cfg *Config, outs []setupOutput, handlers []hookHandler) int {
+	fmt.Printf("Opt-in ([hooks] in %s): codex=%v pi=%v\n", tilde(cfg.Path), cfg.Hooks.Codex, cfg.Hooks.Pi)
+	fmt.Printf("Claude hooks (%s)\n", tilde(claudeSettingsPath(cfg)))
+	problems := 0
+	for _, h := range handlers {
+		name := filepath.Base(h.Script)
+		if h.Script == "" {
+			if !kennelOwn(h.Command) {
+				continue
+			}
+			name = "kennel " + h.Command[strings.LastIndex(h.Command, "vault "):]
+		}
+		where := []string{}
+		for _, t := range []string{"codex", "pi"} {
+			if h.shared(t) {
+				where = append(where, t)
+			}
+		}
+		to := "claude only"
+		if len(where) > 0 {
+			to = "→ " + strings.Join(where, ", ")
+		}
+		m := h.Matcher
+		if m == "" {
+			m = "*"
+		}
+		line := fmt.Sprintf("  %-12s %-18s %-12s %-40s %s", h.Event, trunc(m, 18), h.Tag, name, to)
+		if h.Problem != "" {
+			line += "  [" + h.Problem + "]"
+			problems++
+		}
+		fmt.Println(line)
+	}
+	fmt.Println("Files")
+	for _, o := range outs {
+		state := "unchanged"
+		switch {
+		case o.Problem != "":
+			state = "left: " + o.Problem
+			problems++
+		case o.changed():
+			state = "would write"
+		}
+		fmt.Printf("  %-12s %-40s %s\n", o.Target, tilde(o.Path), state)
+	}
+	if problems > 0 {
+		fmt.Fprintf(os.Stderr, "kennel: %d problem(s) above; scripts with one stay claude-only\n", problems)
+		return 1
+	}
+	return reportUnshared(cfg)
+}

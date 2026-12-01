@@ -102,15 +102,16 @@ func capture(t *testing.T, file **os.File, f func() int) (string, int) {
 
 func TestHooksOptInOffWritesNothing(t *testing.T) {
 	h, cfg := hookSandbox(t, "")
-	codexBefore := snapshot(t, filepath.Join(h, ".codex"))
-	piBefore := snapshot(t, filepath.Join(h, ".pi"))
-	if _, code := quiet(t, func() int { return cmdHooks(cfg, []string{"apply"}) }); code != 0 {
+	// The kennel skill lands in ~/.codex/skills and ~/.pi/agent/skills either way.
+	codexBefore, _ := os.ReadFile(filepath.Join(h, ".codex", "hooks.json"))
+	piBefore := snapshot(t, filepath.Join(h, ".pi", "agent", "extensions"))
+	if _, code := quiet(t, func() int { return cmdSetup(cfg, []string{"apply"}) }); code != 0 {
 		t.Fatalf("apply exited %d", code)
 	}
-	if got := snapshot(t, filepath.Join(h, ".codex")); !equalMaps(got, codexBefore) {
+	if got, _ := os.ReadFile(filepath.Join(h, ".codex", "hooks.json")); !bytes.Equal(got, codexBefore) {
 		t.Fatal("hooks.json changed with opt-in off")
 	}
-	if got := snapshot(t, filepath.Join(h, ".pi")); !equalMaps(got, piBefore) {
+	if got := snapshot(t, filepath.Join(h, ".pi", "agent", "extensions")); !equalMaps(got, piBefore) {
 		t.Fatal("pi extensions changed with opt-in off")
 	}
 }
@@ -140,7 +141,7 @@ type codexFile struct {
 func TestHooksApplyCodexKeepsForeignAndIsStable(t *testing.T) {
 	h, cfg := hookSandbox(t, "[hooks]\ncodex = true\n")
 	path := filepath.Join(h, ".codex", "hooks.json")
-	if _, code := quiet(t, func() int { return cmdHooks(cfg, []string{"apply"}) }); code != 0 {
+	if _, code := quiet(t, func() int { return cmdSetup(cfg, []string{"apply"}) }); code != 0 {
 		t.Fatalf("apply exited %d", code)
 	}
 	first, _ := os.ReadFile(path)
@@ -169,7 +170,7 @@ func TestHooksApplyCodexKeepsForeignAndIsStable(t *testing.T) {
 	if _, ok := f.Hooks["CwdChanged"]; ok {
 		t.Fatal("wrote an event Codex does not fire")
 	}
-	if out, _ := quiet(t, func() int { return cmdHooks(cfg, []string{"apply"}) }); !strings.Contains(out, "unchanged") {
+	if out, _ := quiet(t, func() int { return cmdSetup(cfg, []string{"apply"}) }); !strings.Contains(out, "unchanged") {
 		t.Fatalf("second apply said %q", out)
 	}
 	if second, _ := os.ReadFile(path); !bytes.Equal(first, second) {
@@ -179,15 +180,15 @@ func TestHooksApplyCodexKeepsForeignAndIsStable(t *testing.T) {
 
 func TestHooksApplyPiWritesExtension(t *testing.T) {
 	h, cfg := hookSandbox(t, "[hooks]\npi = true\n")
-	quiet(t, func() int { return cmdHooks(cfg, []string{"apply"}) })
+	quiet(t, func() int { return cmdSetup(cfg, []string{"apply"}) })
 	b, err := os.ReadFile(filepath.Join(h, ".pi", "agent", "extensions", "kennel-hooks.ts"))
-	if err != nil || !strings.Contains(string(b), `["hooks", "list", "pi"]`) {
+	if err != nil || !strings.Contains(string(b), `["setup", "list", "pi"]`) {
 		t.Fatalf("extension missing or wrong: %v", err)
 	}
-	out, _ := quiet(t, func() int { return cmdHooks(cfg, []string{"list", "pi"}) })
+	out, _ := quiet(t, func() int { return cmdSetup(cfg, []string{"list", "pi"}) })
 	var items []struct{ Event, Matcher, Tag string }
 	json.Unmarshal([]byte(out), &items)
-	if len(items) != 2 || items[0].Tag != "portable" || items[1].Matcher != "Edit|Write" {
+	if len(items) != 3 || items[0].Tag != "portable" || items[1].Matcher != "Edit|Write" || items[2].Event != "PostToolUse" || items[2].Tag != "adapter" {
 		t.Fatalf("list pi = %s", out)
 	}
 }
@@ -197,7 +198,7 @@ func TestHooksApplyPiWritesExtension(t *testing.T) {
 func TestHooksApplyPiUsesPiBase(t *testing.T) {
 	h, cfg := hookSandbox(t, "[hooks]\npi = true\n[tools.pi]\nbase = \"~/pibase\"\nshared = [\"extensions\"]\n[profiles.work]\npi = \"~/.pi-work\"\n")
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(h, ".pi-work"))
-	if _, code := quiet(t, func() int { return cmdHooks(cfg, []string{"apply"}) }); code != 0 {
+	if _, code := quiet(t, func() int { return cmdSetup(cfg, []string{"apply"}) }); code != 0 {
 		t.Errorf("apply exit = %d, want 0", code)
 	}
 	if _, err := os.Stat(filepath.Join(h, "pibase", "extensions", "kennel-hooks.ts")); err != nil {
@@ -217,7 +218,7 @@ func TestHooksReportUnsharedProfileHome(t *testing.T) {
 		t.Fatalf("unsharedHookHomes = %q", got)
 	}
 	for _, sub := range []string{"plan", "apply"} {
-		if _, code := quiet(t, func() int { return cmdHooks(cfg, []string{sub}) }); code != 1 {
+		if _, code := quiet(t, func() int { return cmdSetup(cfg, []string{sub}) }); code != 1 {
 			t.Errorf("hooks %s exit = %d, want 1", sub, code)
 		}
 	}

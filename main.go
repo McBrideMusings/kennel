@@ -28,8 +28,8 @@ const usage = `kennel — route directories to coding-agent profiles
                                            show, create or remove the cross-tool links in [shares]
   kennel share add|rm <share> <item>... | --link <path>...
                                            add or remove a share's items or links and their links
-  kennel hooks plan|apply                  show or write Claude's shared hooks for Codex and pi ([hooks])
-  kennel hooks list codex|pi               the shared hooks as JSON, wrapped for that tool
+  kennel setup plan|apply                  show or write kennel's hooks in Claude, Codex ([hooks]) and pi ([hooks]), and its skill
+  kennel setup list codex|pi               the shared hooks as JSON, wrapped for that tool
   kennel hook codex|pi -- <command>        run one Claude hook on that tool's payload
   kennel doctor                            check config, symlinks and this shell's variables
   kennel vault add <path>                  move a skill folder or snippet into the vault, link it back
@@ -45,6 +45,8 @@ const usage = `kennel — route directories to coding-agent profiles
   kennel vault commit --session <id> --harness <h> <file>
                                            commit one vault file an agent edited
   kennel vault hook                        the edit hook: commit the vault file a PostToolUse payload names
+  kennel vault sync                        merge with [vault] home and push; conflicts go to .conflicts/<host>/
+  kennel vault status [--json]             commits ahead of and behind home, and each conflict copy
   kennel harness show <skills|guidance|permissions|hooks|mcp> [--scope global|<dir>] [--harness claude|codex|pi] [--json]
                                            what one harness gets globally or in a project
   kennel harness recent [--json]           the directories Claude sessions ran in, newest first
@@ -168,8 +170,8 @@ func run(args []string) int {
 			return cmdShareEdit(cfg, args[1], args[2:])
 		}
 		return cmdShare(cfg, args[1], args[2:])
-	case "hooks":
-		return cmdHooks(cfg, args[1:])
+	case "setup":
+		return cmdSetup(cfg, args[1:])
 	case "harness":
 		return cmdHarness(cfg, args[1:])
 	case "doctor":
@@ -638,22 +640,21 @@ func cmdDoctor(cfg *Config) int {
 		note(c.state == linkOK, "%s %s", c.label, c.describe())
 	}
 
-	fmt.Println("Hooks")
-	if !cfg.Hooks.Codex && !cfg.Hooks.Pi {
-		fmt.Println("      (no [hooks] opt-in)")
-	} else if handlers, err := readClaudeHooks(cfg); err != nil {
+	fmt.Println("Setup")
+	if exe, err := selfPath(); err != nil {
 		note(false, "%v", err)
-	} else if exe, err := selfPath(); err != nil {
-		note(false, "%v", err)
-	} else if outs, err := planHooks(cfg, handlers, exe); err != nil {
+	} else if outs, _, err := planSetup(cfg, exe); err != nil {
 		note(false, "%v", err)
 	} else {
 		for _, o := range outs {
 			state := "is current"
-			if o.changed() {
-				state = "is out of date; run `kennel hooks apply`"
+			switch {
+			case o.Problem != "":
+				state = o.Problem
+			case o.changed():
+				state = "is out of date; run `kennel setup apply`"
 			}
-			note(!o.changed(), "%s: %s %s", o.Target, tilde(o.Path), state)
+			note(!o.changed() && o.Problem == "", "%s: %s %s", o.Target, tilde(o.Path), state)
 		}
 	}
 

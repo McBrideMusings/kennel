@@ -82,44 +82,32 @@ func TestVaultHookCreatesNoVault(t *testing.T) {
 	}
 }
 
-// The vault's edit hook the repo ships leaves Claude for Codex and pi, and
-// Codex's copy also matches apply_patch.
+// setup wires kennel's own edit hook into Claude, and the plan carries it to
+// Codex (matching apply_patch too) and pi as an adapter.
 func TestVaultCommitHookIsShared(t *testing.T) {
-	h, cfg := hookSandbox(t, "[hooks]\ncodex = true\npi = true\n")
-	script, err := os.ReadFile("hooks/kennel-vault-commit.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.WriteFile(filepath.Join(h, ".claude/hooks/kennel-vault-commit.sh"), script, 0o755)
-	settings := `{"hooks": {"PostToolUse": [{"matcher": "Edit|Write|MultiEdit", "hooks": [{"type": "command", "command": "~/.claude/hooks/kennel-vault-commit.sh", "timeout": 10}]}]}}`
-	os.WriteFile(filepath.Join(h, ".claude/settings.json"), []byte(settings), 0o644)
-
-	out, _ := quiet(t, func() int { return cmdHooks(cfg, []string{"plan"}) })
+	_, cfg := hookSandbox(t, "[hooks]\ncodex = true\npi = true\n")
+	out, _ := quiet(t, func() int { return cmdSetup(cfg, []string{"plan"}) })
 	var line string
 	for _, l := range strings.Split(out, "\n") {
-		if strings.Contains(l, "kennel-vault-commit.sh") {
+		if strings.Contains(l, "kennel vault hook") {
 			line = l
 		}
 	}
 	if !strings.Contains(line, "PostToolUse") || !strings.Contains(line, "adapter") || !strings.HasSuffix(line, "→ codex, pi") {
 		t.Fatalf("plan line for the vault hook = %q\n%s", line, out)
 	}
-	handlers, err := readClaudeHooks(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	planned, err := planHooks(cfg, handlers, "/bin/kennel")
+	planned, _, err := planSetup(cfg, "/bin/kennel")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var codexJSON string
 	for _, o := range planned {
-		if o.Target == "codex" {
+		if o.Target == "codex hooks" {
 			codexJSON = string(o.Want)
 		}
 	}
-	if !strings.Contains(codexJSON, `"Edit|Write|MultiEdit|apply_patch"`) {
-		t.Fatalf("hooks.json lacks the apply_patch matcher:\n%s", codexJSON)
+	if !strings.Contains(codexJSON, `"Edit|Write|MultiEdit|apply_patch"`) || !strings.Contains(codexJSON, `' vault hook'"`) {
+		t.Fatalf("hooks.json lacks kennel's edit hook with the apply_patch matcher:\n%s", codexJSON)
 	}
 }
 
@@ -189,7 +177,7 @@ func TestHookSetsKennelHarness(t *testing.T) {
 }
 
 // pi's generated extension, run in node with pi's session id on its context,
-// sends that id through `kennel hook pi` to the repo's vault hook, and the
+// sends that id through `kennel hook pi` to the vault hook setup wired, and the
 // edit pi made through the link becomes a vault commit naming that session.
 func TestHookPiVaultCommitNamesSession(t *testing.T) {
 	node, err := exec.LookPath("node")
@@ -199,16 +187,8 @@ func TestHookPiVaultCommitNamesSession(t *testing.T) {
 	h, cfg := hookSandbox(t, "[hooks]\npi = true\n")
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("KENNEL_TEST_MAIN", "1") // every kennel the children start is this binary
-	// Installed as the README says: the repo's script in Claude's hooks folder.
-	script, err := os.ReadFile(filepath.Join("hooks", "kennel-vault-commit.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.WriteFile(filepath.Join(h, ".claude", "hooks", "kennel-vault-commit.sh"), script, 0o755)
-	settings := `{"hooks": {"PostToolUse": [{"matcher": "Edit|Write|MultiEdit", "hooks": [{"type": "command", "command": "~/.claude/hooks/kennel-vault-commit.sh"}]}]}}`
-	os.WriteFile(filepath.Join(h, ".claude", "settings.json"), []byte(settings), 0o644)
-	if _, code := quiet(t, func() int { return cmdHooks(cfg, []string{"apply"}) }); code != 0 {
-		t.Fatal("hooks apply failed")
+	if _, code := quiet(t, func() int { return cmdSetup(cfg, []string{"apply"}) }); code != 0 {
+		t.Fatal("setup apply failed")
 	}
 
 	skill := filepath.Join(h, ".claude", "skills", "recomp")

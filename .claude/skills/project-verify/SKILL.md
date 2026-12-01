@@ -11,9 +11,10 @@ description: "kennel: prove a change works on the real CLI — routing, expiry, 
    deletes its sandbox.
 3. `bash .claude/skills/project-verify/tools/hooks.sh` — runs this Mac's real hook scripts through
    `kennel hook codex|pi` (attribution deny, ask→deny, rewrite→deny, a two-file apply_patch,
-   a pi deny), then `kennel hooks apply` in a throwaway HOME seeded with copies of the real
-   `~/.codex/hooks.json` and `~/.claude/settings.json`: opt-in off changes nothing, a second
-   apply is byte-identical, and the herdr and github-owner entries survive; last it loads the
+   a pi deny), then `kennel setup apply` in a throwaway HOME seeded with copies of the real
+   `~/.codex/hooks.json` and `~/.claude/settings.json`: opt-in off leaves Codex's hooks and
+   pi's extensions alone, the kennel skill lands in all three skills folders, settings.json
+   carries kennel's edit hook once with every other key unchanged, a second apply is byte-identical, and the herdr and github-owner entries survive; last it loads the
    generated pi extension with pi's own jiti and fires its handlers, and checks a hook's payload
    carries the session id pi's `sessionManager` gives. Every line `PASS`.
 4. `KENNEL_FISH=<fish binary> bash .claude/skills/project-verify/tools/shells.sh` — sources
@@ -32,8 +33,9 @@ description: "kennel: prove a change works on the real CLI — routing, expiry, 
    then `codesign -f -s -` the binary.
 5. Real machine, read-only:
    - `kennel doctor` from `~/Work` exits 0, every line `ok`.
-   - `kennel hooks plan` lists every wired Claude hook with its tag and where it goes, and
-     exits 0 (1 means a script is unreadable or carries an unknown tag).
+   - `kennel setup plan` lists every wired Claude hook with its tag and where it goes, and
+     each file setup owns; it exits 0 (1 means a script is unreadable, carries an unknown
+     tag, or a file setup owns is in the way).
    - `kennel which ~/Work/<any repo>` prints `profile work` and both work homes;
      `kennel which ~/Projects` prints `(no route)`.
    - `zsh -i -c 'cd ~/Work; echo $CODEX_HOME'` prints `~/.codex-work` expanded.

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,7 +18,9 @@ import (
 //	# kennel-hook: portable   runs unchanged on Codex's and pi's payloads
 //	# kennel-hook: adapter    an edit guard that needs apply_patch split per file
 //
-// A script with no tag line is claude-only and never leaves Claude.
+// A script with no tag line is claude-only and never leaves Claude. kennel's
+// own handlers (kennel vault hook, kennel vault sync) need no tag: the edit
+// hook goes everywhere as an adapter, the sync as portable.
 
 const (
 	tagPortable   = "portable"
@@ -30,6 +31,55 @@ const (
 
 var tagLine = regexp.MustCompile(`^#\s*kennel-hook:\s*(\S+)\s*$`)
 
+// ownCommand is a whole command that is one binary running `vault hook` or
+// `vault sync`, the binary bare or single-quoted; wrappedCommand is a
+// generated `<kennel> hook <tool> -- /bin/sh -c '<command>'` entry.
+var (
+	ownCommand     = regexp.MustCompile(`^\s*('[^']*'|[^\s'"]+)\s+vault\s+(hook|sync)\s*$`)
+	wrappedCommand = regexp.MustCompile(`^\s*('[^']*'|[^\s'"]+)\s+hook\s+(codex|pi)\s+--\s+/bin/sh\s+-c\s+('.*')\s*$`)
+)
+
+// isKennelBinary reports whether a command word names kennel: its base
+// name is kennel or this running binary's.
+func isKennelBinary(word string) bool {
+	base := filepath.Base(strings.Trim(word, "'"))
+	if base == "kennel" {
+		return true
+	}
+	exe, err := selfPath()
+	return err == nil && base == filepath.Base(exe)
+}
+
+// kennelOwn reports whether a hook command is kennel's own vault hook or
+// sync, as setup writes it in Claude's settings.json or wraps it for Codex.
+// A command that only mentions kennel, or runs something else, is not.
+func kennelOwn(command string) bool {
+	if m := ownCommand.FindStringSubmatch(command); m != nil {
+		return isKennelBinary(m[1])
+	}
+	if m := wrappedCommand.FindStringSubmatch(command); m != nil && isKennelBinary(m[1]) {
+		inner, ok := shellUnquote(m[3])
+		return ok && kennelOwn(inner)
+	}
+	return false
+}
+
+// shellUnquote reverses shellQuote: one single-quoted word whose quotes
+// are written '\''.
+func shellUnquote(s string) (string, bool) {
+	if len(s) < 2 || s[0] != '\'' || s[len(s)-1] != '\'' {
+		return "", false
+	}
+	body := s[1 : len(s)-1]
+	parts := strings.Split(body, `'\''`)
+	for _, p := range parts {
+		if strings.Contains(p, "'") {
+			return "", false
+		}
+	}
+	return strings.Join(parts, "'"), true
+}
+
 // codexEvents are the hook events Codex 0.163+ fires.
 var codexEvents = map[string]bool{
 	"SessionStart": true, "SessionEnd": true, "PreToolUse": true, "PermissionRequest": true,
@@ -38,7 +88,7 @@ var codexEvents = map[string]bool{
 }
 
 // piEvents are the Claude events pi's extension maps onto its own.
-var piEvents = map[string]bool{"PreToolUse": true, "PostToolUse": true}
+var piEvents = map[string]bool{"SessionStart": true, "PreToolUse": true, "PostToolUse": true}
 
 // claudeDefaultTimeout is the seconds Claude Code gives a hook with no
 // timeout; Codex's own default is 600, so generated entries carry Claude's.
@@ -105,7 +155,8 @@ func scriptIn(command, dir string) string {
 }
 
 // namesHooksDir reports whether a command points into the hooks directory;
-// those are the entries kennel owns in Codex's hooks.json.
+// those, and kennel's own vault commands, are the entries kennel owns in
+// Codex's hooks.json.
 func namesHooksDir(command, dir string) bool {
 	for _, form := range hooksDirForms(dir) {
 		if strings.Contains(command, form) {
@@ -135,14 +186,24 @@ func readTag(path string) (string, error) {
 	return tagClaudeOnly, sc.Err()
 }
 
+// claudeSettingsPath is Claude's settings.json in its base home.
+func claudeSettingsPath(cfg *Config) string {
+	return filepath.Join(toolBase(cfg, "claude"), "settings.json")
+}
+
 // readClaudeHooks lists every handler in Claude's settings.json, in file
 // order within each event, with its script's tag.
 func readClaudeHooks(cfg *Config) ([]hookHandler, error) {
-	path := filepath.Join(toolBase(cfg, "claude"), "settings.json")
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(claudeSettingsPath(cfg))
 	if err != nil {
 		return nil, err
 	}
+	return parseClaudeHooks(cfg, data)
+}
+
+// parseClaudeHooks is readClaudeHooks over settings.json's bytes.
+func parseClaudeHooks(cfg *Config, data []byte) ([]hookHandler, error) {
+	path := claudeSettingsPath(cfg)
 	var s claudeSettings
 	if err := json.Unmarshal(data, &s); err != nil {
 		return nil, fmt.Errorf("%s: %v", tilde(path), err)
@@ -163,7 +224,12 @@ func readClaudeHooks(cfg *Config) ([]hookHandler, error) {
 					continue
 				}
 				hh := hookHandler{Event: ev, Group: gi, Matcher: g.Matcher, Command: h.Command, Timeout: h.Timeout, Tag: tagClaudeOnly}
-				if hh.Script = scriptIn(h.Command, dir); hh.Script != "" {
+				if kennelOwn(h.Command) {
+					hh.Tag = tagPortable
+					if ev == "PostToolUse" {
+						hh.Tag = tagAdapter
+					}
+				} else if hh.Script = scriptIn(h.Command, dir); hh.Script != "" {
 					t, ok := tags[hh.Script]
 					if !ok {
 						tag, err := readTag(hh.Script)
@@ -182,15 +248,19 @@ func readClaudeHooks(cfg *Config) ([]hookHandler, error) {
 	return out, nil
 }
 
-// objectKeys returns the keys of the object at data[field], in file order.
+// objectKeys returns the keys of the object at data[field], or of data
+// itself when field is "", in file order.
 func objectKeys(data []byte, field string) ([]string, error) {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(data, &top); err != nil {
-		return nil, err
-	}
-	raw, ok := top[field]
-	if !ok {
-		return nil, nil
+	raw := json.RawMessage(data)
+	if field != "" {
+		var top map[string]json.RawMessage
+		if err := json.Unmarshal(data, &top); err != nil {
+			return nil, err
+		}
+		var ok bool
+		if raw, ok = top[field]; !ok {
+			return nil, nil
+		}
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
@@ -302,7 +372,7 @@ func codexHooksJSON(current []byte, handlers []hookHandler, dir, exe string) ([]
 					Command string `json:"command"`
 				}
 				json.Unmarshal(h, &c)
-				if !namesHooksDir(c.Command, dir) {
+				if !namesHooksDir(c.Command, dir) && !kennelOwn(c.Command) {
 					keep = append(keep, h)
 				}
 			}
@@ -393,9 +463,9 @@ func jsString(s string) string {
 	return string(b)
 }
 
-const piExtensionSource = `// Written by ` + "`kennel hooks apply`" + `; a later apply overwrites it.
-// Runs the Claude Code hooks tagged portable or adapter from pi's tool_call
-// and tool_result events, each through ` + "`kennel hook pi`" + `.
+const piExtensionSource = `// Written by ` + "`kennel setup apply`" + `; a later apply overwrites it.
+// Runs the Claude Code hooks tagged portable or adapter from pi's
+// session_start, tool_call and tool_result events, each through ` + "`kennel hook pi`" + `.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawn, spawnSync } from "node:child_process";
 
@@ -434,7 +504,7 @@ function run(command: string, payload: object): Promise<Verdict> {
 export default function (pi: ExtensionAPI) {
 	let handlers: Handler[] = [];
 	let loadError = "";
-	const listed = spawnSync(KENNEL, ["hooks", "list", "pi"], { encoding: "utf8" });
+	const listed = spawnSync(KENNEL, ["setup", "list", "pi"], { encoding: "utf8" });
 	try {
 		if (listed.status !== 0) throw new Error((listed.stderr || String(listed.error)).trim());
 		handlers = JSON.parse(listed.stdout);
@@ -443,7 +513,16 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	pi.on("session_start", async (_event, ctx) => {
-		if (loadError) ctx.ui.notify("kennel hooks did not load: " + loadError, "error");
+		if (loadError) return ctx.ui.notify("kennel hooks did not load: " + loadError, "error");
+		for (const h of handlers) {
+			if (h.event !== "SessionStart") continue;
+			const payload = { hook_event_name: "SessionStart", source: "startup", cwd: ctx.cwd, session_id: ctx.sessionManager.getSessionId() };
+			try {
+				await run(h.command, payload);
+			} catch (e) {
+				ctx.ui.notify("kennel hook failed: " + String((e as Error).message ?? e), "error");
+			}
+		}
 	});
 
 	pi.on("tool_call", async (event, ctx) => {
@@ -481,46 +560,6 @@ export default function (pi: ExtensionAPI) {
 	});
 }
 `
-
-// ---- plan, apply, list ----
-
-// hookOutput is one file kennel generates and what is on disk now.
-type hookOutput struct {
-	Target  string
-	Path    string
-	Want    []byte
-	Current []byte
-	Exists  bool
-}
-
-func (o hookOutput) changed() bool { return !o.Exists || !bytes.Equal(o.Want, o.Current) }
-
-// planHooks computes every file the opt-in asks for. It writes nothing.
-func planHooks(cfg *Config, handlers []hookHandler, exe string) ([]hookOutput, error) {
-	var out []hookOutput
-	if cfg.Hooks.Codex {
-		path := codexHooksPath(cfg)
-		cur, err := os.ReadFile(path)
-		exists := err == nil
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-		want, err := codexHooksJSON(cur, handlers, hooksDir(cfg), exe)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %v", path, err)
-		}
-		out = append(out, hookOutput{Target: "codex", Path: path, Want: want, Current: cur, Exists: exists})
-	}
-	if cfg.Hooks.Pi {
-		path := piExtensionPath(cfg)
-		cur, err := os.ReadFile(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-		out = append(out, hookOutput{Target: "pi", Path: path, Want: piExtension(exe), Current: cur, Exists: err == nil})
-	}
-	return out, nil
-}
 
 // writeAtomic replaces the file a path resolves to (following a symlink, so
 // a profile home's link to the base file stays a link) with data.
@@ -564,70 +603,6 @@ func selfPath() (string, error) {
 	return exe, nil
 }
 
-func cmdHooks(cfg *Config, args []string) int {
-	if len(args) == 0 || (args[0] != "plan" && args[0] != "apply" && args[0] != "list") {
-		return failf("usage: kennel hooks plan|apply|list <codex|pi>")
-	}
-	if _, ok := cfg.Tools["claude"]; !ok {
-		return failf("kennel hooks needs a [tools.claude] block in %s", cfg.Path)
-	}
-	handlers, err := readClaudeHooks(cfg)
-	if err != nil {
-		return failf("%v", err)
-	}
-	exe, err := selfPath()
-	if err != nil {
-		return failf("%v", err)
-	}
-	switch args[0] {
-	case "list":
-		if len(args) != 2 || (args[1] != "codex" && args[1] != "pi") {
-			return failf("usage: kennel hooks list codex|pi")
-		}
-		type item struct {
-			Event   string `json:"event"`
-			Matcher string `json:"matcher"`
-			Command string `json:"command"`
-			Script  string `json:"script"`
-			Tag     string `json:"tag"`
-		}
-		items := []item{}
-		for _, h := range handlers {
-			if h.shared(args[1]) {
-				items = append(items, item{h.Event, h.Matcher, h.wrapped(exe, args[1]), h.Script, h.Tag})
-			}
-		}
-		b, _ := json.MarshalIndent(items, "", "  ")
-		fmt.Println(string(b))
-		return 0
-	case "plan":
-		return hooksPlan(cfg, handlers, exe)
-	}
-	if !cfg.Hooks.Codex && !cfg.Hooks.Pi {
-		fmt.Println("nothing to do: [hooks] in the config opts into neither codex nor pi")
-		return 0
-	}
-	outs, err := planHooks(cfg, handlers, exe)
-	if err != nil {
-		return failf("%v", err)
-	}
-	for _, o := range outs {
-		if !o.changed() {
-			fmt.Printf("unchanged %s\n", tilde(o.Path))
-			continue
-		}
-		if err := writeAtomic(o.Path, o.Want); err != nil {
-			return failf("write %s: %v", o.Path, err)
-		}
-		logf("hooks: wrote %s for %s (%d bytes)", o.Path, o.Target, len(o.Want))
-		fmt.Printf("wrote     %s\n", tilde(o.Path))
-		if o.Target == "codex" {
-			fmt.Println("          new or changed entries run once trusted in Codex's /hooks")
-		}
-	}
-	return reportUnshared(cfg)
-}
-
 // unsharedHookHomes names each profile home that never sees a generated hook
 // file: the file goes in the tool's base, and a profile home reaches it only
 // through the base entry that holds it (hooks.json, extensions) being in
@@ -668,57 +643,6 @@ func reportUnshared(cfg *Config) int {
 		return 1
 	}
 	return 0
-}
-
-func hooksPlan(cfg *Config, handlers []hookHandler, exe string) int {
-	fmt.Printf("Opt-in ([hooks] in %s): codex=%v pi=%v\n", tilde(cfg.Path), cfg.Hooks.Codex, cfg.Hooks.Pi)
-	fmt.Printf("Claude hooks (%s)\n", tilde(filepath.Join(cfg.Tools["claude"].Base, "settings.json")))
-	problems := 0
-	for _, h := range handlers {
-		if h.Script == "" {
-			continue
-		}
-		where := []string{}
-		for _, t := range []string{"codex", "pi"} {
-			if h.shared(t) {
-				where = append(where, t)
-			}
-		}
-		to := "claude only"
-		if len(where) > 0 {
-			to = "→ " + strings.Join(where, ", ")
-		}
-		m := h.Matcher
-		if m == "" {
-			m = "*"
-		}
-		line := fmt.Sprintf("  %-11s %-18s %-12s %-40s %s", h.Event, trunc(m, 18), h.Tag, filepath.Base(h.Script), to)
-		if h.Problem != "" {
-			line += "  [" + h.Problem + "]"
-			problems++
-		}
-		fmt.Println(line)
-	}
-	outs, err := planHooks(cfg, handlers, exe)
-	if err != nil {
-		return failf("%v", err)
-	}
-	fmt.Println("Files")
-	if len(outs) == 0 {
-		fmt.Println("  (opted into neither; apply writes nothing)")
-	}
-	for _, o := range outs {
-		state := "unchanged"
-		if o.changed() {
-			state = "would write"
-		}
-		fmt.Printf("  %-11s %s\n", state, tilde(o.Path))
-	}
-	if problems > 0 {
-		fmt.Fprintf(os.Stderr, "kennel: %d hook script(s) unreadable or carrying an unknown tag; they stay claude-only\n", problems)
-		return 1
-	}
-	return reportUnshared(cfg)
 }
 
 func trunc(s string, n int) string {
