@@ -27,6 +27,10 @@ and hook scripts that syncs between machines. `kennel help` prints every command
   different one is refused. `kennel vault add <path>` moves a skill folder or snippet into the vault, and
   `--kind statusline|hook` a status line or hook script, and links
   it back. `kennel vault rm <item>` removes an item no link points at.
+- A skill that needs Python packages lists them in `requirements.txt` at its top and runs
+  `~/.local/share/kennel/venvs/<skill>/bin/python`; kennel builds that venv with uv on every
+  machine that links the skill. `kennel vault venv <skill>` prints its folder and whether it
+  is `current`; `kennel vault venv --build` builds the ones that are not.
 - `kennel compat` says what kennel does with each kind of item in Claude, Codex and pi
   (`links`, `generates`, `reads only`, `unsupported`) and why. Run it before assuming a
   harness supports something; a command it does not allow exits 1 with that reason.

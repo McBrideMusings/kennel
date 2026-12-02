@@ -7,7 +7,7 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   profile symlinks and share links, `record.go` keeps the links record of share links kennel
   made, `shareedit.go` holds `share add` and `share rm`, which
   rewrite config.toml through `tomledit.go`'s line editors (one share array, one table entry: `[copied]` and `[vault] home`), `hooks.go` generates Codex and pi hook files from Claude's hook list, `setup.go` is `kennel setup`, which writes kennel's own hooks into Claude's settings.json, those generated files and the embedded `skill/SKILL.md` into each harness,
-  `hookrun.go` is the `kennel hook` wrapper, `vault.go` holds the vault store and `kennel vault`, `vaultcopy.go` its install, rm, copy and update, `vaultls.go` its ls and unlink, `statusline.go` the status line install that writes Claude's `statusLine`, `vaultsync.go` its join and sync with the optional `[vault] home` git repository and `vault status`,
+  `hookrun.go` is the `kennel hook` wrapper, `vault.go` holds the vault store and `kennel vault`, `vaultcopy.go` its install, rm, copy and update, `vaultls.go` its ls and unlink, `vaultvenv.go` the uv venvs built for skills that declare `requirements.txt`, `statusline.go` the status line install that writes Claude's `statusLine`, `vaultsync.go` its join and sync with the optional `[vault] home` git repository and `vault status`,
   `compat.go` is the compatibility table every command checks and `kennel compat`,
   `harness.go` is `kennel harness show`, which reads what Claude, Codex or pi gets in one scope,
   `recent.go` is `kennel harness recent`, the project picker's folders,
@@ -22,6 +22,7 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   only for an original whose files equal the item's last commit.
   `vault update` replaces a copy's files only when they match the vault commit it records.
   `vault unlink` removes only a link into the vault, after the item's files are written beside it.
+  `vault venv --build` and `vault rm` delete or replace only a venv holding kennel's `.kennel-requirements` stamp.
 - Only items linked on purpose sync: `vault install` links one item at a time, and kennel never
   links a whole harness folder or touches an entry in one that is not a link into the vault.
 - The vault's git calls always pass `--git-dir` and `--work-tree`; the vault has no `.git`;

@@ -426,6 +426,7 @@ func vaultSyncCoalesced() int {
 			v, err := openVault()
 			if err == nil {
 				err = v.sync(false)
+				v.afterSync()
 			}
 			if err != nil {
 				logf("vault sync (background): %v", err)

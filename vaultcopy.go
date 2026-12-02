@@ -303,12 +303,37 @@ func vaultInstall(v *vault, args []string) int {
 	}
 	if already {
 		fmt.Printf("Already linked: %s → %s\n", tilde(dst), tilde(filepath.Join(v.dir, rel)))
+	} else {
+		fmt.Printf("Installed %s for %s\n  %s → %s\n", rel, harness, tilde(dst), tilde(filepath.Join(v.dir, rel)))
+		if trashed != "" {
+			fmt.Printf("  the original matched the vault and is in the Trash: %s\n", tilde(trashed))
+		}
+	}
+	if kind == "skill" {
+		return installVenv(v, filepath.Base(rel))
+	}
+	return 0
+}
+
+// installVenv builds a just-linked skill's venv when it declares
+// requirements.txt; the link stands either way.
+func installVenv(v *vault, skill string) int {
+	data, ok, err := v.requirementsOf(skill)
+	if err != nil {
+		return failf("%v", err)
+	}
+	if !ok {
 		return 0
 	}
-	fmt.Printf("Installed %s for %s\n  %s → %s\n", rel, harness, tilde(dst), tilde(filepath.Join(v.dir, rel)))
-	if trashed != "" {
-		fmt.Printf("  the original matched the vault and is in the Trash: %s\n", tilde(trashed))
+	if venvOf(skill, data).State == "current" {
+		fmt.Printf("  venv: %s (current)\n", tilde(venvDir(skill)))
+		return 0
 	}
+	unlockVault() // a build can take minutes; edits keep committing meanwhile
+	if _, err := v.buildVenv(skill); err != nil {
+		return failf("the link stands, but skills/%s's venv was not built: %v", skill, err)
+	}
+	fmt.Printf("  venv: %s (built from %s)\n", tilde(venvDir(skill)), venvRequirements)
 	return 0
 }
 
@@ -575,6 +600,7 @@ func vaultRm(v *vault, arg string) int {
 	}
 	logf("vault rm: %s, moved to %s", rel, trashed)
 	fmt.Printf("Removed %s\n  Files: %s\n  kennel vault log %s lists its commits\n", rel, tilde(trashed), rel)
+	v.pruneVenvs()
 	return 0
 }
 

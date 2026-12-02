@@ -43,6 +43,7 @@ const usage = `kennel — route directories to coding-agent profiles
   kennel vault update <path>               bring a recorded copy to the item's last commit
   kennel vault unlink <path>               replace a link to a vault item with a recorded copy
   kennel vault ls [--json]                 the vault's skills and snippets, and each copy's state
+  kennel vault venv <skill> | --build      a skill's venv folder and state; build the venvs not current
   kennel vault log <item>                  a vault skill or snippet's commits
   kennel vault show <item>[@<rev>]         a vault item's files at a commit
   kennel vault commit --session <id> --harness <h> <file>
@@ -641,6 +642,7 @@ func doctorVault(cfg *Config, note func(ok bool, format string, a ...any)) {
 	for _, l := range st.Dangling {
 		note(false, "%s", danglingText(l))
 	}
+	doctorVenvs(v, cfg, note)
 }
 
 func cmdDoctor(cfg *Config) int {

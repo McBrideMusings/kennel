@@ -23,6 +23,7 @@ const vaultUsage = `usage:
   kennel vault update <path>                            bring a recorded copy to the item's last commit
   kennel vault unlink <path>                            replace a link to a vault item with a recorded copy
   kennel vault ls [--json]                              the vault's items, where this machine links each, and each recorded copy
+  kennel vault venv <skill> | --build                   a skill's venv folder and state; build every linked skill's venv not current
   kennel vault sync                                     merge with [vault] home and push; conflicts go to .conflicts/<host>/
   kennel vault status [--json]                          commits ahead of and behind home, each conflict copy and each link to a removed item (no network)
   kennel vault commit --session <id> --harness <h> <file>   commit one vault file an agent edited
@@ -244,6 +245,9 @@ func cmdVault(args []string) int {
 		return vaultCommit(v, args)
 	case "status":
 		return vaultStatus(v, args)
+	case "venv":
+		// The sync that started a background build already ran; a build never syncs again.
+		return vaultVenv(v, args)
 	case "sync":
 		if len(args) != 0 {
 			return failf("usage: kennel vault sync")
@@ -251,13 +255,19 @@ func cmdVault(args []string) int {
 		if v.remote == "" {
 			return failf("no [vault] home in %s", tilde(configPath()))
 		}
-		if err := v.sync(true); err != nil {
+		err := v.sync(true)
+		v.afterSync()
+		if err != nil {
 			return failf("%v", err)
 		}
 		return 0
 	}
 	if err := v.sync(false); err != nil {
 		return failf("%v", err)
+	}
+	// install builds its own skill's venv.
+	if sub != "install" {
+		v.afterSync()
 	}
 	switch sub {
 	case "add":

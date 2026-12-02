@@ -234,11 +234,13 @@ drops it. `vault status` and `kennel doctor` keep listing the link until one of 
 | `kennel vault join <home>` | writes `[vault] home` into config.toml (creating it when missing) and starts the vault from home's history; links nothing. Refuses a vault with its own history and a config that names another home, and writes no config when home is unreachable. A local path is written absolute, from `~` |
 | `kennel vault add <path> [--kind statusline\|hook]` | copies a skill folder or snippet `.md` into the vault, or with `--kind` one script into `statuslines/` or `hooks/`, commits it, moves the original to `~/.Trash` and puts a link to the vault copy where it was |
 | `kennel vault install <item> <claude\|codex\|pi> [--project <dir>]` | links a vault skill into that harness's global skills folder, or the one at the project's git root (`.claude/skills`, `.agents/skills`, `.pi/skills`); links a vault hook into Claude's `hooks/`, or the project's `.claude/hooks` (each machine's `settings.json` picks which hooks run). An original already at the link's path goes to `~/.Trash` when its files equal the item's last commit; otherwise install refuses, naming each differing file. Links a vault status line into Claude's home and sets `statusLine` in its `settings.json` to run it, refusing when `statusLine` already runs another command |
-| `kennel vault rm <item>` | moves the item to `~/.Trash` and commits its removal; refuses while a link points at it, listing each link |
+| `kennel vault rm <item>` | moves the item to `~/.Trash` and commits its removal, and deletes the venv kennel built for a removed skill; refuses while a link points at it, listing each link |
 | `kennel vault copy <item> <path>` | writes the item's files to `<path>` (inside it when it is a folder) and records `"<path>" = "vault:<item>@<sha>"` in config.toml's `[copied]` table, changing no other line |
 | `kennel vault update <path>` | rewrites a recorded copy to the item's last commit and its `[copied]` sha; refuses a copy whose files differ from the commit it records |
 | `kennel vault unlink <path>` | replaces a link to a vault item with the item's files at its last commit and records it in `[copied]`, so it updates like a copy; a link to an item home removed gets the files from before the removal |
-| `kennel vault ls [--json]` | the vault's skills, snippets, hooks and status lines, each with the links to it on this machine: path, the harnesses that read that folder, and the project for a project link (`not linked` when none); and each `[copied]` copy with the item's last commit; a copy the vault moved ahead of names its `update` command |
+| `kennel vault ls [--json]` | the vault's skills, snippets, hooks and status lines, each with the links to it on this machine: path, the harnesses that read that folder, and the project for a project link (`not linked` when none); and each `[copied]` copy with the item's last commit; a copy the vault moved ahead of names its `update` command; a skill with `requirements.txt` shows its venv folder and state |
+| `kennel vault venv <skill>` | the skill's venv folder and its state: `current`, `missing`, `stale` (`requirements.txt` changed since the build), `failed` (the last build from this `requirements.txt` failed) or `unmanaged` (a folder kennel did not build is there) |
+| `kennel vault venv --build` | builds every venv a linked skill needs that is not current, retrying a failed one, and removes the venvs of skills the vault no longer holds; uv's last line names a failure. Neither `venv` command syncs first |
 | `kennel vault sync` | merges with `[vault] home` and pushes; prints each conflict copy |
 | `kennel vault status [--json]` | commits ahead of and behind home as of the last sync, each file under `.conflicts/`, and each link on this machine to an item the vault no longer holds; never reaches the network |
 | `kennel vault log <item>` | the item's commits: short sha, time, message |
@@ -255,6 +257,17 @@ harness's skills folders in the base and profile homes, and every link `add` and
 made, recorded in `~/.local/state/kennel/vault-links`. A copy is plain files a project
 commits; `update` replaces them only when they match the recorded commit, so it never
 loses an edit.
+
+A skill that needs Python packages lists them in `requirements.txt` at its top. kennel builds
+a venv from it with [uv](https://docs.astral.sh/uv/) at `~/.local/share/kennel/venvs/<skill>/`,
+outside the vault, on every machine that links the skill, so the skill runs
+`~/.local/share/kennel/venvs/<skill>/bin/python`. `vault install` builds it before it exits;
+a sync that brings a changed `requirements.txt` starts the rebuild in the background and
+prints which skills it rebuilds. A rebuild happens beside the old venv and replaces it only
+once every package installed, so a failed one leaves the old venv working; a failed build is
+not retried in the background until `requirements.txt` changes. kennel deletes and rebuilds
+only the venvs it built, which carry a `.kennel-requirements` stamp, and leaves any other
+folder at that path alone; `vault ls` and `kennel doctor` show each venv's state.
 
 The edit hook is `kennel vault hook`, which `kennel setup apply` wires into Claude, Codex
 (matching `apply_patch` too, one call per file) and pi. `kennel hook` sets `KENNEL_HARNESS`

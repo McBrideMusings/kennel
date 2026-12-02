@@ -17,6 +17,7 @@ type vaultItem struct {
 	Path  string      `json:"path"`            // the item in the vault folder
 	Files []string    `json:"files,omitempty"` // a skill's files, relative to Path
 	Links []vaultLink `json:"links"`           // this machine's links to it; null for a kind no harness links
+	Venv  *venvState  `json:"venv,omitempty"`  // a skill's venv, when it declares requirements.txt
 }
 
 // vaultCopyState is one [copied] record and whether the vault moved ahead of it.
@@ -83,6 +84,10 @@ func vaultLs(v *vault, args []string) int {
 				// one unreadable skill still lists, with no files, so the
 				// rest of the vault shows
 				it.Files, _ = listFiles(p)
+				if data, ok, _ := v.requirementsOf(e.Name()); ok {
+					st := venvOf(e.Name(), data)
+					it.Venv = &st
+				}
 				l.Skills = append(l.Skills, it)
 			} else if kind == "statuslines" || kind == "hooks" {
 				if !e.Type().IsRegular() {
@@ -129,6 +134,9 @@ func vaultLs(v *vault, args []string) int {
 				}
 				fmt.Printf("    %s  (%s)\n", tilde(lk.Path), where)
 			}
+		}
+		if it.Venv != nil {
+			fmt.Printf("    venv %s  %s\n", tilde(it.Venv.Dir), it.Venv.State)
 		}
 	}
 	for _, c := range l.Copies {
