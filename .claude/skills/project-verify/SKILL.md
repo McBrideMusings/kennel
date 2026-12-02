@@ -31,7 +31,14 @@ description: "kennel: prove a change works on the real CLI — routing, expiry, 
    `/private/tmp/claude/kennel/fish`, `install_name_tool -change` both
    `@@HOMEBREW_PREFIX@@/opt/pcre2/lib/libpcre2-{8,32}.0.dylib` to `/opt/homebrew/opt/pcre2/lib/…`,
    then `codesign -f -s -` the binary.
-5. Real machine, read-only:
+5. `bash .claude/skills/project-verify/tools/app.sh [<screenshot dir>]` — for any change to
+   `app/harness.html` or `mcp.go`. `app.mjs` serves a host page that frames the app and answers
+   its `tools/call` through a real `kennel mcp`, and loads it in headless Chrome over the
+   DevTools protocol, so nothing opens on screen. `app-cases.mjs` clicks through Vault › Status
+   lines (Add installs, Remove asks then runs `vault rm`), Harness › Status line (the script,
+   the vault mark, its commits), Codex and pi's unsupported reason, and the tool refusing an
+   unlisted path. Every line `PASS`, exit 0; look at the screenshots when the layout changed.
+6. Real machine, read-only:
    - `kennel doctor` from `~/Work` exits 0, every line `ok`.
    - `kennel setup plan` lists every wired Claude hook with its tag and where it goes, and
      each file setup owns; it exits 0 (1 means a script is unreadable, carries an unknown

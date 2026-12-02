@@ -99,6 +99,10 @@ func (s *shown) add(out string) {
 			Item string `json:"item"`
 			Path string `json:"path"`
 		} `json:"snippets"`
+		Statuslines []struct {
+			Item string `json:"item"`
+			Path string `json:"path"`
+		} `json:"statuslines"`
 		Blocks []struct {
 			Dirs    []string `json:"dirs"`
 			Entries []struct {
@@ -123,7 +127,7 @@ func (s *shown) add(out string) {
 			s.files[filepath.Join(it.Path, f)] = true
 		}
 	}
-	for _, it := range show.Snippets {
+	for _, it := range slices.Concat(show.Snippets, show.Statuslines) {
 		s.items[it.Item] = true
 		s.files[filepath.Clean(it.Path)] = true
 	}

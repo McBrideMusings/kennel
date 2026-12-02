@@ -316,3 +316,37 @@ func TestMCPVaultActionsTakeOnlyListedPaths(t *testing.T) {
 		t.Fatalf("config after unlink:\n%s", b)
 	}
 }
+
+func TestMCPStatusLineTakesOnlyListedItems(t *testing.T) {
+	h, _ := harnessSandbox(t)
+	cs := mcpSession(t)
+	run := func(args ...string) *mcp.CallToolResult {
+		return callTool(t, cs, "kennel", map[string]any{"args": args})
+	}
+	src := filepath.Join(h, "src", "sl.sh")
+	os.MkdirAll(filepath.Dir(src), 0o755)
+	os.WriteFile(src, []byte("#!/bin/bash\necho hi\n"), 0o755)
+	// An in-process vault command would hold the vault lock until the test
+	// exits, blocking the server's child kennel, so add runs in a child too.
+	add := exec.Command(os.Args[0], "vault", "add", src, "--kind", "statusline")
+	add.Env = append(os.Environ(), "KENNEL_TEST_MAIN=1")
+	if out, err := add.CombinedOutput(); err != nil {
+		t.Fatalf("vault add --kind statusline: %v: %s", err, out)
+	}
+	vfile := filepath.Join(h, ".local", "share", "kennel", "vault", "statuslines", "sl.sh")
+	if r := run("vault", "install", "statuslines/sl.sh", "claude"); !r.IsError || !strings.Contains(toolText(r), "not a vault item the app has listed") {
+		t.Fatalf("install before vault ls = %v %q", r.IsError, toolText(r))
+	}
+	if r := run("file", "show", vfile); !r.IsError {
+		t.Fatalf("file show before vault ls ran: %q", toolText(r))
+	}
+	if r := run("vault", "ls", "--json"); r.IsError || !strings.Contains(toolText(r), `"item": "statuslines/sl.sh"`) {
+		t.Fatalf("vault ls = %v %q", r.IsError, toolText(r))
+	}
+	if r := run("file", "show", vfile); r.IsError || toolText(r) != "#!/bin/bash\necho hi\n" {
+		t.Fatalf("file show of a listed status line = %v %q", r.IsError, toolText(r))
+	}
+	if r := run("vault", "install", "statuslines/sl.sh", "claude"); r.IsError {
+		t.Fatalf("install of a listed status line: %s", toolText(r))
+	}
+}

@@ -78,6 +78,8 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--acc);outli
 .doc a{color:var(--acc)}
 .doc hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 .err{color:var(--soft);font:12px var(--mono);white-space:pre-wrap}
+.note{color:var(--soft);font:12px var(--mono);white-space:pre-wrap}
+.why{color:var(--soft);font:12px var(--mono);align-self:center}
 .gv .doc{position:relative}
 .doc mark.hl{display:inline-block;min-width:100%;background:var(--acc-t);color:inherit}
 .gv .f .cnt{margin-left:auto;padding-left:8px;color:var(--soft);font:12px var(--sans);font-variant-numeric:tabular-nums;font-weight:400}
@@ -117,7 +119,7 @@ button:disabled{opacity:.45;cursor:default}
     </span>
   </div>
   <div class="body">
-    <nav class="side nav" aria-label="Sections"><h3>Harness</h3><a href="#" data-sec="skills"><span>Skills</span><span class="n" id="n-skills"></span></a><a href="#" data-sec="r0" class="off" aria-disabled="true" tabindex="-1"><span id="l-r0">Global CLAUDE.md</span><span class="n" id="n-r0"></span></a><a href="#" data-sec="r1" class="off" aria-disabled="true" tabindex="-1"><span id="l-r1">Project CLAUDE.md</span><span class="n" id="n-r1"></span></a><a href="#" data-sec="r2" class="off" aria-disabled="true" tabindex="-1"><span id="l-r2">CLAUDE.local.md</span><span class="n" id="n-r2"></span></a><a href="#" data-sec="guidance"><span>Guidance</span><span class="n" id="n-guidance"></span></a><a href="#" data-sec="permissions"><span>Permissions</span><span class="n" id="n-permissions"></span></a><a href="#" data-sec="hooks"><span>Hooks</span><span class="n" id="n-hooks"></span></a><a href="#" data-sec="mcp"><span>MCP servers</span><span class="n" id="n-mcp"></span></a><h3>Vault</h3><a href="#" data-sec="vskills"><span>Skills</span><span class="n" id="n-vskills"></span></a><a href="#" data-sec="vsnippets"><span>Snippets</span><span class="n" id="n-vsnippets"></span></a></nav>
+    <nav class="side nav" aria-label="Sections"><h3>Harness</h3><a href="#" data-sec="skills"><span>Skills</span><span class="n" id="n-skills"></span></a><a href="#" data-sec="r0" class="off" aria-disabled="true" tabindex="-1"><span id="l-r0">Global CLAUDE.md</span><span class="n" id="n-r0"></span></a><a href="#" data-sec="r1" class="off" aria-disabled="true" tabindex="-1"><span id="l-r1">Project CLAUDE.md</span><span class="n" id="n-r1"></span></a><a href="#" data-sec="r2" class="off" aria-disabled="true" tabindex="-1"><span id="l-r2">CLAUDE.local.md</span><span class="n" id="n-r2"></span></a><a href="#" data-sec="guidance"><span>Guidance</span><span class="n" id="n-guidance"></span></a><a href="#" data-sec="permissions"><span>Permissions</span><span class="n" id="n-permissions"></span></a><a href="#" data-sec="hooks"><span>Hooks</span><span class="n" id="n-hooks"></span></a><a href="#" data-sec="mcp"><span>MCP servers</span><span class="n" id="n-mcp"></span></a><a href="#" data-sec="statusline"><span>Status line</span><span class="n" id="n-statusline"></span></a><h3>Vault</h3><a href="#" data-sec="vskills"><span>Skills</span><span class="n" id="n-vskills"></span></a><a href="#" data-sec="vsnippets"><span>Snippets</span><span class="n" id="n-vsnippets"></span></a><a href="#" data-sec="vstatuslines"><span>Status lines</span><span class="n" id="n-vstatuslines"></span></a></nav>
     <main class="main"><div class="gv" id="gv">
       <div class="files" id="tree" role="tree" aria-label="Skills"></div>
       <div class="mid"><div class="acts" id="acts"></div><div class="doc" id="doc"><div class="err">Waiting for the host to answer ui/initialize.</div></div></div>
@@ -196,11 +198,13 @@ async function kennel(...args) {
 const kennelJSON = async (...args) => JSON.parse(await kennel(...args, "--json"));
 
 // ---- state ----
-const SECTIONS = {skills: "Skills", guidance: "Guidance", permissions: "Permissions", hooks: "Hooks", mcp: "MCP servers", vskills: "Vault skills", vsnippets: "Snippets"};
-const HARNESS = ["skills", "guidance", "permissions", "hooks", "mcp"];
+const SECTIONS = {skills: "Skills", guidance: "Guidance", permissions: "Permissions", hooks: "Hooks", mcp: "MCP servers", statusline: "Status line", vskills: "Vault skills", vsnippets: "Snippets", vstatuslines: "Status lines"};
+const HARNESS = ["skills", "guidance", "permissions", "hooks", "mcp", "statusline"];
 const ROWS = ["r0", "r1", "r2"]; // the root guidance files' rows, labelled by harness show guidance
 const ROW_LABELS = {};             // per harness, the labels its last guidance show gave
-const isVault = sec => sec === "vskills" || sec === "vsnippets";
+const isVault = sec => sec === "vskills" || sec === "vsnippets" || sec === "vstatuslines";
+// unsupported is the compat table's reason when the harness shows no status line kennel can act on
+const unsupported = () => { const s = S.shows.statusline; const u = s && s.blocks ? s.blocks.flatMap(b => b.entries).find(e => e.support === "unsupported") : null; return u ? u.reason : null; };
 const rowLabel = sec => { const g = S.shows.guidance; return g && g.rows ? g.rows[ROWS.indexOf(sec)] : null; };
 const rowEntry = sec => { const l = rowLabel(sec), g = S.shows.guidance; return l && g.blocks ? g.blocks.flatMap(b => b.entries).find(e => e.row === l) : null; };
 const pageShow = () => isVault(S.section) ? S.vault : S.shows[ROWS.includes(S.section) ? "guidance" : S.section];
@@ -263,6 +267,7 @@ function setScope(show) {
   else S.scope = "global";
 }
 function showError(msg) { $("doc").innerHTML = '<div class="err">' + esc(msg) + "</div>"; }
+function showNote(msg) { $("doc").innerHTML = '<div class="note">' + esc(msg) + "</div>"; }
 
 // ---- top bar ----
 const base = p => p.replace(/\/+$/, "").split("/").pop();
@@ -279,8 +284,9 @@ function renderTop() {
 function renderCounts() {
   for (const s of HARNESS) {
     const show = S.shows[s];
-    // Guidance counts only the files without a row of their own
-    $("n-" + s).textContent = show && show.blocks ? show.blocks.map(b => b.entries.filter(e => !e.row).length).join(" + ") : "";
+    // Guidance counts only the files without a row of their own; an unsupported section has no count, its page says why
+    const off = show && show.blocks && show.blocks.some(b => b.entries.some(e => e.support === "unsupported"));
+    $("n-" + s).textContent = show && show.blocks && !off ? show.blocks.map(b => b.entries.filter(e => !e.row).length).join(" + ") : "";
   }
   // a row whose file the scope lacks stays in place, greyed and disabled; a
   // failed guidance show disables all three under the harness's last labels
@@ -296,6 +302,7 @@ function renderCounts() {
   }
   $("n-vskills").textContent = S.vault.skills ? S.vault.skills.length : "";
   $("n-vsnippets").textContent = S.vault.snippets ? S.vault.snippets.length : "";
+  $("n-vstatuslines").textContent = S.vault.statuslines ? S.vault.statuslines.length : "";
 }
 
 $("global").onclick = () => { S.scope = "global"; load(); };
@@ -366,6 +373,8 @@ function openPage(keep) {
   if (want && S.items.has(want)) return select(want);
   const first = $("tree").querySelector("[data-key]");
   if (first) select(first.dataset.key);
+  else if (S.section === "statusline") showNote(unsupported() ? "Unsupported: " + unsupported() : "No status line in this scope.");
+  else if (S.section === "vstatuslines") showNote("No status lines in the vault.");
 }
 // defaultOpen opens the first skill, and on Hooks and Permissions the groups
 // of the block the scope names, leaving the inherited Global block closed.
@@ -512,7 +521,9 @@ function renderTree() {
     for (const it of show.skills) if (folder(it.path, 0, esc(it.name))) walkSkill(nest(it.files), it.path, 1, it);
   }
   if (S.section === "vsnippets") for (const it of show.snippets) leaf(it.path, 0, esc(it.name), {file: it.path, skill: it});
+  if (S.section === "vstatuslines") for (const it of show.statuslines || []) leaf(it.path, 0, esc(it.name), {file: it.path, skill: it});
   for (const b of show.blocks || []) {
+    if (S.section === "statusline" && !b.entries.some(e => e.support !== "unsupported")) continue;
     if (ROWS.includes(S.section) && !b.entries.some(e => e.row === rowLabel(S.section))) continue;
     // Add… sits on the block a vault install writes to
     const add = S.section === "skills" && b.scope === show.scope.kind ? `<button data-act="vault">Add…</button>` : "";
@@ -536,6 +547,9 @@ function renderTree() {
       if (!folder(b.scope + ":" + g.name, 0, `<span class="dec ${esc(g.name)}">${esc(g.name)}</span>`, g.entries.length)) continue;
       for (const [e, i] of g.entries) leaf(b.scope + ":" + i, 1, esc(e.problem || e.rule), {file: e.file, find: findRule(e)}, "", e.problem || e.rule, e.problem ? "wrap bad" : "");
     }
+    if (S.section === "statusline") b.entries.forEach((e, i) =>
+      leaf(b.scope + ":" + i, 0, esc(e.problem || e.command), e.script ? {file: e.script} : {file: e.file, find: e.problem ? null : findCommand(e)},
+        e.vault ? VAULT_ICON : "", e.problem || e.command, e.problem ? "wrap bad" : "wrap"));
     if (S.section === "mcp") b.entries.forEach((e, i) =>
       leaf(b.scope + ":" + i, 0, esc(e.problem || e.name), {file: e.file, find: e.problem ? null : findServer(e)}, "", e.problem || "", e.problem ? "wrap bad" : ""));
   }
@@ -575,6 +589,12 @@ function renderActs() {
     btn("Remove", "rm");
   }
   if (S.section === "vsnippets" && sk) btn("Remove", "rm");
+  if (S.section === "vstatuslines" && sk) {
+    const s = S.shows.statusline, has = !!(s && s.blocks && s.blocks.some(b => b.entries.some(e => e.vault === sk.item)));
+    if (unsupported()) out.push(`<span class="why">Unsupported: ${esc(unsupported())}</span>`);
+    else btn("Add", "slinstall", {off: has});
+    btn("Remove", "rm");
+  }
   $("acts").innerHTML = out.join("");
 }
 $("acts").onclick = e => {
@@ -585,6 +605,7 @@ $("acts").onclick = e => {
     case "update": return run(["vault", "update", sk.path]);
     case "install": return run(["vault", "install", sk.item, S.harness, ...(S.scope === "global" ? [] : ["--project", S.scope])]);
     case "copy": return run(["vault", "copy", sk.item, block.dirs[0] + "/" + sk.name]);
+    case "slinstall": return run(["vault", "install", sk.item, S.harness]);
     case "rm": return ask(`<code>${esc(sk.item)}</code> goes to the Trash.`, "Remove", ["vault", "rm", sk.item]);
   }
 };
