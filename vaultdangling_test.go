@@ -131,3 +131,24 @@ func TestParseCopyOriginKinds(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkedItemRelativeThroughSymlinkedFolder(t *testing.T) {
+	h := vaultSandbox(t)
+	src := filepath.Join(h, "src", "x")
+	put(t, filepath.Join(src, "SKILL.md"), "x\n", 0o644)
+	if out, code := vaultRun(t, "add", src); code != 0 {
+		t.Fatalf("vault add: %s", out)
+	}
+	v := vaultAt()
+	// real/a/b holds the link; alias is a symlink to real/a/b at another depth,
+	// so the relative target resolves only from the real folder.
+	real := filepath.Join(h, "real", "a", "b")
+	os.MkdirAll(real, 0o755)
+	os.Symlink(real, filepath.Join(h, "alias"))
+	rel, _ := filepath.Rel(real, filepath.Join(v.dir, "skills", "x"))
+	os.Symlink(rel, filepath.Join(real, "x"))
+	item, dangling, ok := v.linkedItem(filepath.Join(h, "alias", "x"))
+	if !ok || item != "skills/x" || dangling {
+		t.Fatalf("linkedItem through the alias = %q %v %v", item, dangling, ok)
+	}
+}

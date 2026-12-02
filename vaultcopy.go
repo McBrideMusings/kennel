@@ -390,7 +390,12 @@ func (v *vault) linkedItem(p string) (item string, dangling, ok bool) {
 		return "", false, false
 	}
 	if !filepath.IsAbs(t) {
-		t = filepath.Join(filepath.Dir(p), t)
+		// a relative target starts from the link's real folder, as the OS reads it
+		dir := filepath.Dir(p)
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = real
+		}
+		t = filepath.Join(dir, t)
 	}
 	rel, err := v.relPath(t)
 	if err != nil {
