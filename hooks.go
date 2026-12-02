@@ -133,8 +133,9 @@ func hooksDirForms(dir string) []string {
 	return forms
 }
 
-// scriptIn returns the absolute path of the first hook script a command
-// names inside dir, or "".
+// scriptIn returns the absolute path of the first script a command names
+// inside dir, or "". A path in quotes runs to the closing quote, so it may
+// hold spaces; a path that leaves dir through .. is not inside it.
 func scriptIn(command, dir string) string {
 	best, at := "", -1
 	for _, form := range hooksDirForms(dir) {
@@ -144,11 +145,15 @@ func scriptIn(command, dir string) string {
 		}
 		rest := command[i+len(form):]
 		end := strings.IndexAny(rest, " \t'\";|&)")
+		if i > 0 && (command[i-1] == '\'' || command[i-1] == '"') {
+			end = strings.IndexByte(rest, command[i-1])
+		}
 		if end < 0 {
 			end = len(rest)
 		}
-		if end > 0 {
-			best, at = filepath.Join(dir, rest[:end]), i
+		p := filepath.Join(dir, rest[:end])
+		if end > 0 && strings.HasPrefix(p, filepath.Clean(dir)+"/") {
+			best, at = p, i
 		}
 	}
 	return best

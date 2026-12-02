@@ -111,3 +111,64 @@ func installStatusLine(v *vault, rel, scope string) int {
 	fmt.Printf("Installed %s for claude\n  %s → %s\n  statusLine: %s\n", rel, tilde(dst), tilde(target), statusLineCommand(dst))
 	return 0
 }
+
+// statusLineEntry is one status line a harness shows, or the compat table's
+// unsupported cell for a harness that runs none kennel can act on.
+type statusLineEntry struct {
+	Command string `json:"command,omitempty"`
+	Script  string `json:"script,omitempty"` // the file inside Claude's folder the command runs
+	Link    string `json:"link,omitempty"`   // where Script links to
+	Vault   string `json:"vault,omitempty"`  // the vault item Script links to
+	File    string `json:"file,omitempty"`   // the settings file holding it
+	Support string `json:"support"`
+	Reason  string `json:"reason,omitempty"`
+	Problem string `json:"problem,omitempty"`
+}
+
+// statusLines reads the statusLine of each settings file Claude reads in
+// scope. Codex and pi get their compat cell in the Global block.
+func (sc *harnessScope) statusLines(scope string) ([]statusLineEntry, error) {
+	out := []statusLineEntry{}
+	cell, err := compatCell("statusline", sc.harness)
+	if err != nil {
+		return nil, err
+	}
+	if cell.Support == Unsupported {
+		if scope == "global" {
+			out = append(out, statusLineEntry{Support: string(cell.Support), Reason: cell.Reason})
+		}
+		return out, nil
+	}
+	files, scriptDir := []string{sc.in(scope, "settings.json")}, sc.in(scope)
+	if scope == "project" {
+		files, scriptDir = []string{sc.in(scope, ".claude", "settings.json"), sc.in(scope, ".claude", "settings.local.json")}, sc.in(scope, ".claude")
+	}
+	vaultRoot, _ := filepath.EvalSymlinks(vaultAt().dir)
+	for _, f := range files {
+		var s struct {
+			StatusLine *statusLineSetting `json:"statusLine"`
+		}
+		ok, err := readJSON(f, &s)
+		if err != nil {
+			out = append(out, statusLineEntry{File: f, Support: string(cell.Support), Problem: err.Error()})
+			continue
+		}
+		if !ok || s.StatusLine == nil {
+			continue
+		}
+		e := statusLineEntry{Command: s.StatusLine.Command, File: f, Support: string(cell.Support)}
+		// Only a script inside Claude's own folder counts: the command is a
+		// settings file's text, and a project's settings come with its repo.
+		if p := scriptIn(e.Command, scriptDir); isFile(p) {
+			e.Script = p
+		}
+		if e.Script != "" {
+			e.Link, _ = os.Readlink(e.Script)
+			if real, err := filepath.EvalSymlinks(e.Script); err == nil && vaultRoot != "" && strings.HasPrefix(real, vaultRoot+"/") {
+				e.Vault = strings.TrimPrefix(real, vaultRoot+"/")
+			}
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}

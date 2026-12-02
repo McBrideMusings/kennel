@@ -23,10 +23,10 @@ import (
 // Global block. Each section reads the files that harness itself reads.
 
 const harnessUsage = `usage:
-  kennel harness show <skills|guidance|permissions|hooks|mcp> [--scope global|<dir>] [--harness claude|codex|pi] [--json]
+  kennel harness show <skills|guidance|permissions|hooks|mcp|statusline> [--scope global|<dir>] [--harness claude|codex|pi] [--json]
   kennel harness recent [--json]`
 
-var harnessSections = []string{"skills", "guidance", "permissions", "hooks", "mcp"}
+var harnessSections = []string{"skills", "guidance", "permissions", "hooks", "mcp", "statusline"}
 var harnessNames = []string{"claude", "codex", "pi"}
 
 // defaultHomes is where each harness keeps its files when its variable is unset.
@@ -236,6 +236,8 @@ func (sc *harnessScope) show(section string) (*harnessShow, error) {
 			entries, err = sc.hooks(s)
 		case "mcp":
 			entries, err = sc.mcp(s)
+		case "statusline":
+			entries, err = sc.statusLines(s)
 		}
 		if err != nil {
 			return nil, err
@@ -1096,6 +1098,22 @@ func printShow(s *harnessShow) {
 				}
 				if e.Problem != "" {
 					line += "  (" + e.Problem + ")"
+				}
+				lines = append(lines, line)
+			}
+		case []statusLineEntry:
+			for _, e := range es {
+				line := "unsupported: " + e.Reason
+				switch {
+				case e.Problem != "":
+					line = e.Problem
+				case e.Support != string(Unsupported):
+					line = e.Command
+					if e.Vault != "" {
+						line += "  (vault " + e.Vault + ")"
+					} else if e.Link != "" {
+						line += "  → " + tilde(e.Link)
+					}
 				}
 				lines = append(lines, line)
 			}

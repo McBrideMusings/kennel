@@ -50,7 +50,7 @@ const usage = `kennel — route directories to coding-agent profiles
   kennel vault hook                        the edit hook: commit the vault file a PostToolUse payload names
   kennel vault sync                        merge with [vault] home and push; conflicts go to .conflicts/<host>/
   kennel vault status [--json]             commits ahead of and behind home, and each conflict copy
-  kennel harness show <skills|guidance|permissions|hooks|mcp> [--scope global|<dir>] [--harness claude|codex|pi] [--json]
+  kennel harness show <skills|guidance|permissions|hooks|mcp|statusline> [--scope global|<dir>] [--harness claude|codex|pi] [--json]
                                            what one harness gets globally or in a project
   kennel harness recent [--json]           the directories Claude sessions ran in, newest first
   kennel mcp                               the harness app as a stdio MCP server

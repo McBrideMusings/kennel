@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -172,5 +173,94 @@ func TestStatusLineCopyAndUnlink(t *testing.T) {
 	cfg, err := loadConfig()
 	if err != nil || cfg.Copied[link].Item != "statuslines/sl.sh" || cfg.Copied[filepath.Join(dir, "sl.sh")].Item != "statuslines/sl.sh" {
 		t.Fatalf("[copied]: %v %+v", err, cfg.Copied)
+	}
+}
+
+// harness show statusline reports Claude's statusLine, the script it runs and
+// the vault item behind it, and the unsupported cell for Codex and pi.
+func TestHarnessShowStatusLine(t *testing.T) {
+	h, _ := statusLineSandbox(t, seededSettings)
+	if out, code := vaultRun(t, "install", "sl.sh", "claude"); code != 0 {
+		t.Fatalf("install exited %d: %s", code, out)
+	}
+	js, code := quiet(t, func() int { return run([]string{"harness", "show", "statusline", "--json"}) })
+	var show struct {
+		Blocks []struct {
+			Entries []statusLineEntry `json:"entries"`
+		} `json:"blocks"`
+	}
+	if code != 0 || json.Unmarshal([]byte(js), &show) != nil || len(show.Blocks) != 1 || len(show.Blocks[0].Entries) != 1 {
+		t.Fatalf("show --json: exit %d, %s", code, js)
+	}
+	e := show.Blocks[0].Entries[0]
+	link := filepath.Join(h, ".claude", "sl.sh")
+	if e.Command != "bash ~/.claude/sl.sh" || e.Script != link || e.Vault != "statuslines/sl.sh" || e.Support != "links" {
+		t.Fatalf("entry: %+v", e)
+	}
+	if out, _ := quiet(t, func() int { return run([]string{"harness", "show", "statusline"}) }); !strings.Contains(out, "bash ~/.claude/sl.sh  (vault statuslines/sl.sh)") {
+		t.Fatalf("text:\n%s", out)
+	}
+	for _, hn := range []string{"codex", "pi"} {
+		out, code := quiet(t, func() int { return run([]string{"harness", "show", "statusline", "--harness", hn}) })
+		if code != 0 || !strings.Contains(out, "unsupported: ") {
+			t.Errorf("%s: exit %d, %s", hn, code, out)
+		}
+	}
+}
+
+func TestScriptIn(t *testing.T) {
+	h := vaultSandbox(t)
+	dir := filepath.Join(h, ".claude")
+	for cmd, want := range map[string]string{
+		"bash ~/.claude/sl.sh":                            filepath.Join(dir, "sl.sh"),
+		"/usr/bin/env bash ~/.claude/sl.sh --x":           filepath.Join(dir, "sl.sh"),
+		"bash '" + filepath.Join(dir, "my line.sh") + "'": filepath.Join(dir, "my line.sh"),
+		`node "$HOME/.claude/a b.js"`:                     filepath.Join(dir, "a b.js"),
+		"cat ~/.claude/../.ssh/id_ed25519":                "",
+		"cat ~/.ssh/id_ed25519":                           "",
+		"bash ~/.claude/":                                 "",
+	} {
+		if got := scriptIn(cmd, dir); got != want {
+			t.Errorf("scriptIn(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+}
+
+// Only a script inside Claude's folder is reported, so a project's settings
+// cannot name another file for the app to read; the project block reads both
+// project settings files; a settings file that fails to parse is a problem.
+func TestHarnessShowStatusLineScopes(t *testing.T) {
+	h, settingsPath := statusLineSandbox(t, "")
+	os.MkdirAll(filepath.Join(h, ".ssh"), 0o700)
+	os.WriteFile(filepath.Join(h, ".ssh", "id_ed25519"), []byte("secret\n"), 0o600)
+	os.WriteFile(settingsPath, []byte(`{"statusLine":{"type":"command","command":"cat ~/.ssh/id_ed25519"}}`), 0o644)
+	proj := filepath.Join(h, "proj")
+	os.MkdirAll(filepath.Join(proj, ".claude"), 0o755)
+	os.WriteFile(filepath.Join(proj, ".claude", "pl.sh"), []byte("echo p\n"), 0o755)
+	os.WriteFile(filepath.Join(proj, ".claude", "settings.json"), []byte(`{"statusLine":{"type":"command","command":"cat ~/.ssh/id_ed25519"}}`), 0o644)
+	os.WriteFile(filepath.Join(proj, ".claude", "settings.local.json"), []byte(`{"statusLine":{"type":"command","command":"bash .claude/pl.sh; bash `+filepath.Join(proj, ".claude", "pl.sh")+`"}}`), 0o644)
+
+	js, code := quiet(t, func() int { return run([]string{"harness", "show", "statusline", "--scope", proj, "--json"}) })
+	var show struct {
+		Blocks []struct {
+			Scope   string            `json:"scope"`
+			Entries []statusLineEntry `json:"entries"`
+		} `json:"blocks"`
+	}
+	if code != 0 || json.Unmarshal([]byte(js), &show) != nil || len(show.Blocks) != 2 {
+		t.Fatalf("show: exit %d, %s", code, js)
+	}
+	proje, globe := show.Blocks[0].Entries, show.Blocks[1].Entries
+	if len(proje) != 2 || proje[0].Script != "" || proje[1].Script != filepath.Join(proj, ".claude", "pl.sh") {
+		t.Fatalf("project entries: %+v", proje)
+	}
+	if len(globe) != 1 || globe[0].Script != "" {
+		t.Fatalf("global entries: %+v", globe)
+	}
+
+	os.WriteFile(settingsPath, []byte(`{"statusLine":`), 0o644)
+	out, code := quiet(t, func() int { return run([]string{"harness", "show", "statusline"}) })
+	if code != 0 || strings.Count(out, "settings.json") != 1 {
+		t.Fatalf("unparseable settings: exit %d\n%s", code, out)
 	}
 }
