@@ -7,7 +7,8 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   profile symlinks and share links, `record.go` keeps the links record of share links kennel
   made, `shareedit.go` holds `share add` and `share rm`, which
   rewrite config.toml through `tomledit.go`'s line editors (one share array, the `[copied]` table), `hooks.go` generates Codex and pi hook files from Claude's hook list, `setup.go` is `kennel setup`, which writes kennel's own hooks into Claude's settings.json, those generated files and the embedded `skill/SKILL.md` into each harness,
-  `hookrun.go` is the `kennel hook` wrapper, `vault.go` holds the vault store and `kennel vault`, `vaultcopy.go` its install, rm, copy and update, `vaultls.go` its ls and unlink, `vaultsync.go` its sync with the optional `[vault] home` git repository and `vault status`,
+  `hookrun.go` is the `kennel hook` wrapper, `vault.go` holds the vault store and `kennel vault`, `vaultcopy.go` its install, rm, copy and update, `vaultls.go` its ls and unlink, `statusline.go` the status line install that writes Claude's `statusLine`, `vaultsync.go` its sync with the optional `[vault] home` git repository and `vault status`,
+  `compat.go` is the compatibility table every command checks and `kennel compat`,
   `harness.go` is `kennel harness show`, which reads what Claude, Codex or pi gets in one scope,
   `recent.go` is `kennel harness recent`, the project picker's folders,
   `mcp.go` is `kennel mcp`, the stdio MCP server serving `app/harness.html` (marked and DOMPurify inlined from

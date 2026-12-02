@@ -16,7 +16,7 @@ import (
 
 const vaultUsage = `usage:
   kennel vault add <path> [--kind statusline|hook]      move a skill folder, snippet .md or script into the vault and link it back
-  kennel vault install <item> <claude|codex|pi> [--project <dir>]   link a vault skill into a harness's skills
+  kennel vault install <item> <claude|codex|pi> [--project <dir>]   link a skill into a harness's skills, or a status line into Claude
   kennel vault rm <item>                                remove an item no link points at
   kennel vault copy <item> <path>                       copy an item into a project and record it in config.toml
   kennel vault update <path>                            bring a recorded copy to the item's last commit

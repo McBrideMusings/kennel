@@ -36,7 +36,8 @@ const usage = `kennel — route directories to coding-agent profiles
   kennel vault add <path> [--kind statusline|hook]
                                            move a skill folder, snippet or script into the vault, link it back
   kennel vault install <item> <claude|codex|pi> [--project <dir>]
-                                           link a vault skill into a harness's global or project skills
+                                           link a vault skill into a harness's global or project skills,
+                                           or a status line into Claude's home and its statusLine
   kennel vault rm <item>                   remove a vault item no link points at
   kennel vault copy <item> <path>          copy a vault item into a project, recorded in [copied]
   kennel vault update <path>               bring a recorded copy to the item's last commit

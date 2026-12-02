@@ -37,8 +37,8 @@ func (v *vault) topItem(arg string) (string, error) {
 		return "", err
 	}
 	dir, name := filepath.Split(rel)
-	if (dir != "skills/" && dir != "snippets/") || name == "" {
-		return "", fmt.Errorf("%s is not a skill or snippet; name skills/<name>, snippets/<name>.md or a bare name", rel)
+	if (dir != "skills/" && dir != "snippets/" && dir != "statuslines/") || name == "" {
+		return "", fmt.Errorf("%s is not a skill, snippet or status line; name skills/<name>, snippets/<name>.md, statuslines/<name> or a bare name", rel)
 	}
 	if _, err := os.Lstat(filepath.Join(v.dir, rel)); err != nil {
 		return "", fmt.Errorf("the vault holds no %s", rel)
@@ -244,7 +244,7 @@ func modeChanged(d fs.DirEntry, e treeEntry) bool {
 }
 
 // vaultInstall links a vault skill into a harness's skills folder: its global
-// one, or the project's with --project.
+// one, or the project's with --project. A status line goes to Claude's home.
 func vaultInstall(v *vault, args []string) int {
 	const use = "usage: kennel vault install <item> <claude|codex|pi> [--project <dir>]"
 	var pos []string
@@ -275,8 +275,8 @@ func vaultInstall(v *vault, args []string) int {
 	if err := requireSupport(kind, harness, Links); err != nil {
 		return failf("%v", err)
 	}
-	if kind != "skill" {
-		return failf("install does not link a %s yet", kind)
+	if kind == "statusline" {
+		return installStatusLine(v, rel, scope)
 	}
 	cfg, err := loadConfig()
 	if err != nil {

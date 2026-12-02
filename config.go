@@ -109,7 +109,7 @@ func parseCopyOrigin(s string) (copyOrigin, bool) {
 	}
 	o := copyOrigin{Item: rest[:i], Rev: rest[i+1:]}
 	dir, name := filepath.Split(o.Item)
-	if (dir != "skills/" && dir != "snippets/") || !validName(name) || o.Rev == "" || strings.Trim(o.Rev, "0123456789abcdef") != "" {
+	if (dir != "skills/" && dir != "snippets/" && dir != "statuslines/") || !validName(name) || o.Rev == "" || strings.Trim(o.Rev, "0123456789abcdef") != "" {
 		return copyOrigin{}, false
 	}
 	return o, true
@@ -259,7 +259,7 @@ func loadConfig() (*Config, error) {
 		case !filepath.IsAbs(abs):
 			problems = append(problems, fmt.Sprintf("[copied] %q must be an absolute path or start with ~/", p))
 		case !ok:
-			problems = append(problems, fmt.Sprintf("[copied] %q = %q must be \"vault:skills/<name>@<sha>\" or \"vault:snippets/<name>.md@<sha>\"", p, v))
+			problems = append(problems, fmt.Sprintf("[copied] %q = %q must be \"vault:skills/<name>@<sha>\", \"vault:snippets/<name>.md@<sha>\" or \"vault:statuslines/<name>@<sha>\"", p, v))
 		default:
 			cfg.Copied[abs] = o
 		}

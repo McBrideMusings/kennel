@@ -225,7 +225,7 @@ files before its home was set shares no history with home, and sync refuses it.
 | Command | Does |
 | --- | --- |
 | `kennel vault add <path> [--kind statusline\|hook]` | copies a skill folder or snippet `.md` into the vault, or with `--kind` one script into `statuslines/` or `hooks/`, commits it, moves the original to `~/.Trash` and puts a link to the vault copy where it was |
-| `kennel vault install <item> <claude\|codex\|pi> [--project <dir>]` | links a vault skill into that harness's global skills folder, or the one at the project's git root (`.claude/skills`, `.agents/skills`, `.pi/skills`) |
+| `kennel vault install <item> <claude\|codex\|pi> [--project <dir>]` | links a vault skill into that harness's global skills folder, or the one at the project's git root (`.claude/skills`, `.agents/skills`, `.pi/skills`); links a vault status line into Claude's home and sets `statusLine` in its `settings.json` to run it, refusing when `statusLine` already runs another command |
 | `kennel vault rm <item>` | moves the item to `~/.Trash` and commits its removal; refuses while a link points at it, listing each link |
 | `kennel vault copy <item> <path>` | writes the item's files to `<path>` (inside it when it is a folder) and records `"<path>" = "vault:<item>@<sha>"` in config.toml's `[copied]` table, changing no other line |
 | `kennel vault update <path>` | rewrites a recorded copy to the item's last commit and its `[copied]` sha; refuses a copy whose files differ from the commit it records |

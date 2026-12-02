@@ -167,7 +167,13 @@ func claudeSettingsJSON(current []byte, exe string, sync bool) ([]byte, error) {
 	}
 	hooks.WriteByte('}')
 	top["hooks"] = hooks.Bytes()
+	return orderedJSON(current, src, keys, top)
+}
 
+// orderedJSON writes top's values as one object in keys' order, indented two
+// spaces. When nothing differs from src but whitespace, current comes back
+// unchanged, so a settings file kennel rewrites keeps its bytes.
+func orderedJSON(current, src []byte, keys []string, top map[string]json.RawMessage) ([]byte, error) {
 	var flat bytes.Buffer
 	flat.WriteByte('{')
 	for i, k := range keys {
