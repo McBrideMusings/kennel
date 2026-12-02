@@ -1,0 +1,3 @@
+# ADR-0001: The vault syncs through one home repository
+
+Every machine's vault is a client of the one git repository `[vault] home` names; kennel runs every fetch, merge and push, and the user never runs git in the vault. A machine uses a vault item only once `kennel vault install` links it, one link per item. A harness folder is never itself a link, and any entry in it that is not a link into the vault stays this machine's. When two machines change the same lines, home's version stays in the vault and this machine's goes to `.conflicts/<host>/`, which never leaves the machine; an edit outlives a delete.
