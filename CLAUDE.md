@@ -27,4 +27,4 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
 - The vault's git calls always pass `--git-dir` and `--work-tree`; the vault has no `.git`;
   its only remote is the optional `[vault] home`, which `vaultsync.go` alone talks to.
 - Tests run against a throwaway `HOME` and `KENNEL_CONFIG_DIR`, never the real config.
-- Verify with the `project-verify` skill; `admin test` is the build check.
+- Verify with the `project-verify` skill; `just test` is the build check.

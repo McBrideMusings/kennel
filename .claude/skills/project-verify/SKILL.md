@@ -5,7 +5,7 @@ description: "kennel: prove a change works on the real CLI — routing, expiry, 
 
 # Verify kennel
 
-1. `admin test` — vet and the Go tests pass.
+1. `just test` — vet and the Go tests pass.
 2. `bash .claude/skills/project-verify/tools/sandbox.sh` — builds the binary and drives every
    command against a throwaway `HOME`. A pass prints `PASS` on every line and exits 0; it
    deletes its sandbox. Its vault cases hold the per-item model: only linked items sync, a

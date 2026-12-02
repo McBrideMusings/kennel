@@ -1,6 +1,6 @@
 ---
 name: project-logs
-description: "kennel: where its logs live (the CLI's change log on each Mac, admin command output in dev) and the command that reads them by time. Read when kennel did something while it ran — a route that vanished, a link that appeared, a cd that got the wrong home; it reads the lines itself, never ask the user to paste them."
+description: "kennel: where its logs live (the CLI's change log on each Mac) and the command that reads them by time. Read when kennel did something while it ran — a route that vanished, a link that appeared, a cd that got the wrong home; it reads the lines itself, never ask the user to paste them."
 ---
 
 # kennel logs
@@ -19,12 +19,6 @@ machine, so every line is read locally (over `ssh <host>` for another Mac).
 - **Fetch a window:** `grep '^2026-11-12' ~/.local/state/kennel/kennel.log` for a day, or
   `tail -50` of the file for "just now". State the window in UTC beside the user's local time.
 - **Retention:** kept forever; nothing rotates the file.
-
-## Dev, through admin
-
-`admin <command>` writes each run's output to `tmp/<command>~<command>.<timestamp>.log`
-(`tmp/test~test.2026-10-20_180814_167518000.log`). Read the newest one for the command
-(`ls -t tmp/test~*.log | head -1`), bottom 80 lines first for a failed run.
 
 ## From a line to a fix
 
