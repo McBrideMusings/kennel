@@ -32,11 +32,11 @@ echo "$out" | jq -c .hookSpecificOutput
 echo "$out" | jq -e '.hookSpecificOutput.permissionDecision=="deny" and (.hookSpecificOutput.updatedInput==null)' >/dev/null && pass "rewrite -> deny" || fail "rewrite"
 
 echo "== 4. apply_patch over two files with the real admin-skill-pointer (adapter)"
-patch=$'*** Begin Patch\n*** Update File: README.md\n@@\n-a\n+b\n*** Update File: go.mod\n@@\n-a\n+b\n*** End Patch\n'
+patch=$'*** Begin Patch\n*** Update File: README.md\n@@\n-a\n+b\n*** Update File: admin.toml\n@@\n-a\n+b\n*** End Patch\n'
 p=$(jq -nc --arg cwd "$H/Projects/kennel" --arg c "$patch" '{hook_event_name:"PreToolUse",tool_name:"apply_patch",cwd:$cwd,tool_input:{command:$c}}')
 out=$(printf '%s' "$p" | "$K" hook codex -- bash "$H/.claude/hooks/admin-skill-pointer.sh")
 echo "$out" | jq -c .hookSpecificOutput
-echo "$out" | grep -q 'go.mod' && pass "second file of the patch reached the path hook" || fail "patch split"
+echo "$out" | grep -q 'admin.toml' && pass "second file of the patch reached the path hook" || fail "patch split"
 
 echo "== 5. pi: bash payload through the real no-brace-refspec guard"
 p=$(jq -nc --arg cwd "$H/Projects/kennel" '{hook_event_name:"PreToolUse",tool_name:"bash",cwd:$cwd,tool_input:{command:"git log @{u}"}}')
