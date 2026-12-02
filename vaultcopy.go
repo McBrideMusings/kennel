@@ -271,8 +271,12 @@ func vaultInstall(v *vault, args []string) int {
 	if err != nil {
 		return failf("%v", err)
 	}
-	if !strings.HasPrefix(rel, "skills/") {
-		return failf("%s is a snippet; install links skills", rel)
+	kind := vaultKind(rel)
+	if err := requireSupport(kind, harness, Links); err != nil {
+		return failf("%v", err)
+	}
+	if kind != "skill" {
+		return failf("install does not link a %s yet", kind)
 	}
 	cfg, err := loadConfig()
 	if err != nil {

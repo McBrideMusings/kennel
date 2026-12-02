@@ -32,6 +32,7 @@ const usage = `kennel — route directories to coding-agent profiles
   kennel setup list codex|pi               the shared hooks as JSON, wrapped for that tool
   kennel hook codex|pi -- <command>        run one Claude hook on that tool's payload
   kennel doctor                            check config, symlinks and this shell's variables
+  kennel compat [--json]                   what kennel does with each syncable element in Claude, Codex and pi
   kennel vault add <path>                  move a skill folder or snippet into the vault, link it back
   kennel vault install <item> <claude|codex|pi> [--project <dir>]
                                            link a vault skill into a harness's global or project skills
@@ -124,6 +125,8 @@ func run(args []string) int {
 		return cmdFile(args[1:])
 	case "mcp":
 		return cmdMCP(args[1:])
+	case "compat":
+		return cmdCompat(args[1:])
 	case "init":
 		if len(args) != 2 || (args[1] != "zsh" && args[1] != "bash" && args[1] != "fish") {
 			return failf("usage: kennel init zsh|bash|fish")

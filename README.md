@@ -330,6 +330,15 @@ or `m` follows it or it ends the duration right after a `y`; otherwise minutes, 
 `5m` is five minutes. The default is `1d`. A new row replaces an older one at its path only
 when it routes every tool the older one does for at least as long.
 
+## Compatibility
+
+`kennel compat` prints what kennel does with each syncable element (skills, snippets, hook
+scripts, status lines, guidance, permissions, MCP servers, the kennel skill) in Claude, Codex
+and pi: `links`, `generates`, `reads only` or `unsupported`, each with its reason;
+`kennel compat --json` prints the same table as JSON. The table follows how each harness
+works, so no config changes it. A command asked to do what a cell does not allow, such as
+`vault install` of a snippet, exits 1 naming the cell and its reason.
+
 ## Checking it
 
 | Command | Prints |

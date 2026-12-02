@@ -220,8 +220,9 @@ func TestVaultCopySnippetAndLeftovers(t *testing.T) {
 	if _, code := vaultRun(t, "add", snip); code != 0 {
 		t.Fatal("add of a snippet failed")
 	}
-	if _, code := vaultRun(t, "install", "tone", "claude"); code != 1 {
-		t.Fatal("install of a snippet did not exit 1")
+	errOut, code := capture(t, &os.Stderr, func() int { return run([]string{"vault", "install", "tone", "claude"}) })
+	if code != 1 || !strings.Contains(errOut, "snippet in claude: unsupported: ") {
+		t.Fatalf("install of a snippet: exit %d, %q; want 1 naming the unsupported cell", code, errOut)
 	}
 	proj := filepath.Join(h, "proj")
 	os.MkdirAll(proj, 0o755)
