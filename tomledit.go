@@ -224,11 +224,22 @@ func (a *tomlArray) removed(i int) []byte {
 
 func stripCommentBytes(b []byte) []byte { return []byte(stripComment(string(b))) }
 
-// setCopied returns src with the [copied] entry for path set to value: an
-// existing entry's value replaced in its line, key and comment kept; else a
-// new line after the table's last entry; else a new [copied] table at the end
-// of the file. Every other line stays as it was.
+// setCopied returns src with the [copied] entry for path set to value.
 func setCopied(src []byte, path, value string) ([]byte, error) {
+	return setTableEntry(src, "copied", path, strconv.Quote(path), value)
+}
+
+// setVaultHome returns src with [vault] home set to value.
+func setVaultHome(src []byte, value string) ([]byte, error) {
+	return setTableEntry(src, "vault", "home", "home", value)
+}
+
+// setTableEntry returns src with the [table] entry for key set to value: an
+// existing entry's value replaced in its line, key and comment kept; else a
+// new `keyText = value` line after the table's last entry; else a new [table]
+// at the end of the file. Every other line stays as it was. Keys compare
+// after ~ expansion, so "~/x" and its absolute path are one key.
+func setTableEntry(src []byte, table, key, keyText, value string) ([]byte, error) {
 	q := strconv.Quote(value)
 	nl := "\n"
 	if bytes.Contains(src, []byte("\r\n")) {
@@ -247,26 +258,26 @@ func setCopied(src []byte, path, value string) ([]byte, error) {
 				break
 			}
 			h := strings.Join(strings.Fields(t), "")
-			if strings.HasPrefix(h, "[copied.") || strings.HasPrefix(h, "[[copied") {
-				return nil, fmt.Errorf("%s: kennel edits copied only as a [copied] table of \"path\" = \"vault:...\" lines; edit it by hand", t)
+			if strings.HasPrefix(h, "["+table+".") || strings.HasPrefix(h, "[["+table) {
+				return nil, fmt.Errorf("%s: kennel edits %s only as a [%s] table of key = \"value\" lines; edit it by hand", t, table, table)
 			}
-			if in = h == "[copied]"; in {
+			if in = h == "["+table+"]"; in {
 				at = off
 			}
 			continue
 		}
-		if rest, ok := strings.CutPrefix(t, "copied"); root && ok && (rest == "" || strings.ContainsAny(rest[:1], " \t.=")) {
-			return nil, fmt.Errorf("%s: kennel edits copied only as a [copied] table of \"path\" = \"vault:...\" lines; edit it by hand", t)
+		if rest, ok := strings.CutPrefix(t, table); root && ok && (rest == "" || strings.ContainsAny(rest[:1], " \t.=")) {
+			return nil, fmt.Errorf("%s: kennel edits %s only as a [%s] table of key = \"value\" lines; edit it by hand", t, table, table)
 		}
 		if !in || t == "" {
 			continue
 		}
-		key, n, ok := tomlKey(t)
+		k, n, ok := tomlKey(t)
 		if !ok {
-			return nil, fmt.Errorf("[copied] holds a line kennel cannot read (%s); edit it by hand", t)
+			return nil, fmt.Errorf("[%s] holds a line kennel cannot read (%s); edit it by hand", table, t)
 		}
 		at = off
-		if expand(key) != expand(path) {
+		if expand(k) != expand(key) {
 			continue
 		}
 		lead := len(raw) - len(strings.TrimLeft(raw, " \t"))
@@ -276,7 +287,7 @@ func setCopied(src []byte, path, value string) ([]byte, error) {
 		}
 		return append(append(append([]byte{}, src[:start]...), line+string(l[len(raw):])...), src[off:]...), nil
 	}
-	entry := strconv.Quote(path) + " = " + q + nl
+	entry := keyText + " = " + q + nl
 	if at < 0 {
 		out := append([]byte{}, src...)
 		if len(out) > 0 && !bytes.HasSuffix(out, []byte("\n")) {
@@ -285,7 +296,7 @@ func setCopied(src []byte, path, value string) ([]byte, error) {
 		if len(out) > 0 {
 			out = append(out, nl...)
 		}
-		return append(out, "[copied]"+nl+entry...), nil
+		return append(out, "["+table+"]"+nl+entry...), nil
 	}
 	if at > 0 && src[at-1] != '\n' {
 		entry = nl + strings.TrimSuffix(entry, nl)

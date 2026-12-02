@@ -166,6 +166,21 @@ printf 'b line\n' > "$S/b/kennel/vault/skills/recomp/SKILL.md"
 check "same-line edits: home's kept, this machine's saved" bash -c "XDG_DATA_HOME='$S/b' '$BIN' vault sync >/dev/null && '$BIN' vault sync 2>&1 | grep -q 'conflict in skills/recomp/SKILL.md' && test \"\$(cat '$V/vault/skills/recomp/SKILL.md')\" = 'b line' && grep -qx 'a line' '$V'/vault/.conflicts/*/skills/recomp/SKILL.md"
 check "status lists the conflict copy without the network" bash -c "'$BIN' vault status | grep -q '^conflict copy .conflicts/.*/skills/recomp/SKILL.md'"
 check "home never holds .conflicts" bash -c "! git --git-dir='$HOMEGIT' ls-tree -r --name-only main | grep -q '^.conflicts'"
+# Join: machine c has its own HOME and a real recomp folder that differs from
+# the vault's; join links nothing, install refuses the variant, a hook c links
+# never appears on this machine after a sync.
+C="$S/c"
+mkdir -p "$C/.cfg" "$C/.claude/skills/recomp" "$C/src"
+printf '[tools.claude]\nbase = "~/.claude"\nshared = []\n' > "$C/.cfg/config.toml"
+echo "c's own recomp" > "$C/.claude/skills/recomp/SKILL.md"
+printf '#!/bin/sh\nexit 0\n' > "$C/src/guard.sh"
+onc() { HOME="$C" KENNEL_CONFIG_DIR="$C/.cfg" "$BIN" "$@"; }
+check "vault join starts c's vault from home and links nothing" bash -c "$(declare -f onc); C='$C' BIN='$BIN' onc vault join '$HOMEGIT' | grep -q 'none linked' && test -f '$C/.local/share/kennel/vault/skills/recomp/SKILL.md' && test \"\$(cat '$C/.claude/skills/recomp/SKILL.md')\" = \"c's own recomp\" && grep -q '^home = \"$HOMEGIT\"' '$C/.cfg/config.toml'"
+check "vault install refuses a per-machine variant, naming the file" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; ! onc vault install recomp claude 2>'$S/c.err' && grep -q 'recomp/SKILL.md' '$S/c.err' && test ! -L '$C/.claude/skills/recomp'"
+check "vault install links a hook into Claude's hooks" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault add '$C/src/guard.sh' --kind hook >/dev/null && onc vault install hooks/guard.sh claude >/dev/null && test \"\$(readlink '$C/.claude/hooks/guard.sh')\" = '$C/.local/share/kennel/vault/hooks/guard.sh'"
+check "vault install refuses a hook into codex with its compat cell" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; ! onc vault install hooks/guard.sh codex 2>'$S/c.err' && grep -q 'hook in codex: generates: ' '$S/c.err'"
+check "vault ls says where c links each item" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault ls | grep -A1 '^hooks/guard.sh  linked:' | grep -q '~/.claude/hooks/guard.sh  (claude)' && onc vault ls | grep -q '^skills/recomp  not linked'"
+check "this machine's sync brings the hook, never a link to it" bash -c "'$BIN' vault sync >/dev/null && test -f '$V/vault/hooks/guard.sh' && test ! -e '$S/.claude/hooks/guard.sh'"
 sed -i '' "s|^home = .*|home = \"$S/missing.git\"|" "$KENNEL_CONFIG_DIR/config.toml"
 check "home unreachable: other commands carry on, vault sync exits 1" bash -c "'$BIN' vault ls >/dev/null 2>&1 && ! '$BIN' vault sync 2>/dev/null"
 check "sync logged" grep -q 'vault sync: .* pulled [0-9]* commits, pushed [0-9]*' "$S/.local/state/kennel/kennel.log"

@@ -50,8 +50,11 @@ func TestRequireSupport(t *testing.T) {
 	if err == nil || !strings.HasPrefix(err.Error(), "statusline in codex: unsupported: ") {
 		t.Errorf("statusline in codex: %v; want the unsupported cell and its reason", err)
 	}
-	if err := requireSupport("hook", "claude", Links); err == nil || !strings.Contains(err.Error(), "reads only") {
-		t.Errorf("hook in claude: %v; want reads only", err)
+	if err := requireSupport("hook", "claude", Links); err != nil {
+		t.Errorf("hook in claude: %v", err)
+	}
+	if err := requireSupport("hook", "codex", Links); err == nil || !strings.HasPrefix(err.Error(), "hook in codex: generates: ") {
+		t.Errorf("hook in codex: %v; want the generates cell and its reason", err)
 	}
 	if err := requireSupport("skill", "gemini", Links); err == nil {
 		t.Error("an unknown harness passed")

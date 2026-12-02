@@ -15,13 +15,14 @@ import (
 )
 
 const vaultUsage = `usage:
+  kennel vault join <home>                              set [vault] home and start the vault from home's history; links nothing
   kennel vault add <path> [--kind statusline|hook]      move a skill folder, snippet .md or script into the vault and link it back
-  kennel vault install <item> <claude|codex|pi> [--project <dir>]   link a skill into a harness's skills, or a status line into Claude
+  kennel vault install <item> <claude|codex|pi> [--project <dir>]   link a skill into a harness's skills, a hook into Claude's hooks, or a status line into Claude
   kennel vault rm <item>                                remove an item no link points at
   kennel vault copy <item> <path>                       copy an item into a project and record it in config.toml
   kennel vault update <path>                            bring a recorded copy to the item's last commit
   kennel vault unlink <path>                            replace a link to a vault item with a recorded copy
-  kennel vault ls [--json]                              the vault's skills and snippets, and each recorded copy
+  kennel vault ls [--json]                              the vault's items, where this machine links each, and each recorded copy
   kennel vault sync                                     merge with [vault] home and push; conflicts go to .conflicts/<host>/
   kennel vault status [--json]                          commits ahead of and behind home, and each conflict copy (no network)
   kennel vault commit --session <id> --harness <h> <file>   commit one vault file an agent edited
@@ -229,6 +230,9 @@ func cmdVault(args []string) int {
 	}
 	if len(args) == 2 && args[0] == "sync" && args[1] == "--coalesce" {
 		return vaultSyncCoalesced()
+	}
+	if args[0] == "join" {
+		return vaultJoin(args[1:])
 	}
 	v, err := openVault()
 	if err != nil {

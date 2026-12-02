@@ -354,3 +354,84 @@ func vaultSyncCoalesced() int {
 		}
 	}
 }
+
+// homeArg turns join's argument into the [vault] home it writes: a URL or
+// host:path as given, a local path made absolute and written from ~.
+func homeArg(arg string) (string, error) {
+	if strings.Contains(arg, "://") {
+		return arg, nil
+	}
+	if i := strings.Index(arg, ":"); i > 0 && !strings.Contains(arg[:i], "/") {
+		return arg, nil
+	}
+	p, err := filepath.Abs(expand(arg))
+	if err != nil {
+		return "", err
+	}
+	return tilde(p), nil
+}
+
+// vaultJoin points this machine's vault at home: it writes [vault] home,
+// starts the vault from home's history and links nothing. config.toml is
+// written only once the vault shares history with home, so a refused join
+// leaves it as it was.
+func vaultJoin(args []string) int {
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return failf("usage: kennel vault join <home>")
+	}
+	want, err := homeArg(args[0])
+	if err != nil {
+		return failf("%v", err)
+	}
+	path := configPath()
+	src, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return failf("%v", err)
+	}
+	cur, err := vaultRemote()
+	if err != nil {
+		return failf("%v", err)
+	}
+	if cur != "" && cur != expand(want) {
+		return failf("%s already names [vault] home %s; nothing was changed", tilde(path), cur)
+	}
+	edited, err := setVaultHome(src, want)
+	if err != nil {
+		return failf("%s: %v", tilde(path), err)
+	}
+	v, err := openVault()
+	if err != nil {
+		return failf("%v", err)
+	}
+	v.remote = expand(want)
+	serr := v.sync(true)
+	if !v.hasRef(homeRef) {
+		return failf("%v; %s unchanged", serr, tilde(path))
+	}
+	if _, err := v.git("merge-base", "HEAD", homeRef); err != nil {
+		return failf("%v; %s unchanged", serr, tilde(path))
+	}
+	if cur == "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return failf("%v", err)
+		}
+		if err := writeAtomic(path, edited); err != nil {
+			return failf("the vault joined %s, but writing %s failed: %v", want, tilde(path), err)
+		}
+	}
+	logf("vault join: %s home %s, vault %s", path, want, v.dir)
+	if serr != nil {
+		return failf("joined %s, but %v", want, serr)
+	}
+	n := 0
+	for _, kind := range []string{"skills", "snippets", "hooks", "statuslines"} {
+		ents, _ := os.ReadDir(filepath.Join(v.dir, kind))
+		for _, e := range ents {
+			if !strings.HasPrefix(e.Name(), ".") {
+				n++
+			}
+		}
+	}
+	fmt.Printf("Joined %s: %d items in %s, none linked\n  link one with: kennel vault install <item> <claude|codex|pi>\n", want, n, tilde(v.dir))
+	return 0
+}

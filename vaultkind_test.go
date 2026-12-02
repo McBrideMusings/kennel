@@ -48,7 +48,7 @@ func TestVaultAddKind(t *testing.T) {
 	if code != 0 || json.Unmarshal([]byte(js), &l) != nil || len(l.Statuslines) != 1 || l.Statuslines[0].Item != "statuslines/statusline-command.sh" {
 		t.Fatalf("ls --json: exit %d, %s", code, js)
 	}
-	if out, _ := vaultRun(t, "ls"); !strings.Contains(out, "statuslines/statusline-command.sh\n") {
+	if out, _ := vaultRun(t, "ls"); !strings.Contains(out, "statuslines/statusline-command.sh  linked:\n    ~/.claude/statusline-command.sh  (claude)\n") {
 		t.Fatalf("ls text lacks the status line:\n%s", out)
 	}
 

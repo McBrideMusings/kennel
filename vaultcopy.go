@@ -29,16 +29,17 @@ func recordVaultLink(path, target string) {
 	})
 }
 
-// topItem is item for the commands that act on a whole skill or snippet:
-// skills/<name> or snippets/<name>.md, present in the vault now.
+// topItem is item for the commands that act on a whole item: skills/<name>,
+// snippets/<name>.md, hooks/<name> or statuslines/<name>, present in the
+// vault now.
 func (v *vault) topItem(arg string) (string, error) {
 	rel, err := v.item(arg)
 	if err != nil {
 		return "", err
 	}
 	dir, name := filepath.Split(rel)
-	if (dir != "skills/" && dir != "snippets/" && dir != "statuslines/") || name == "" {
-		return "", fmt.Errorf("%s is not a skill, snippet or status line; name skills/<name>, snippets/<name>.md, statuslines/<name> or a bare name", rel)
+	if (dir != "skills/" && dir != "snippets/" && dir != "hooks/" && dir != "statuslines/") || name == "" {
+		return "", fmt.Errorf("%s is not a skill, snippet, hook or status line; name skills/<name>, snippets/<name>.md, hooks/<name>, statuslines/<name> or a bare name", rel)
 	}
 	if _, err := os.Lstat(filepath.Join(v.dir, rel)); err != nil {
 		return "", fmt.Errorf("the vault holds no %s", rel)
@@ -243,8 +244,9 @@ func modeChanged(d fs.DirEntry, e treeEntry) bool {
 	return err != nil || (fi.Mode()&0o111 != 0) != (e.mode == "100755")
 }
 
-// vaultInstall links a vault skill into a harness's skills folder: its global
-// one, or the project's with --project. A status line goes to Claude's home.
+// vaultInstall links a vault skill into a harness's skills folder, or a hook
+// into its hooks folder: the global one, or the project's with --project. A
+// status line goes to Claude's home.
 func vaultInstall(v *vault, args []string) int {
 	const use = "usage: kennel vault install <item> <claude|codex|pi> [--project <dir>]"
 	var pos []string
@@ -287,43 +289,115 @@ func vaultInstall(v *vault, args []string) int {
 		return failf("%v", err)
 	}
 	dir := sc.skillDirs(sc.Kind)[0]
-	dst, target := filepath.Join(dir, filepath.Base(rel)), filepath.Join(v.dir, rel)
-	if _, err := os.Lstat(dst); err == nil {
-		if got, _ := os.Readlink(dst); got == target {
-			recordVaultLink(dst, target)
-			fmt.Printf("Already linked: %s → %s\n", tilde(dst), tilde(target))
-			return 0
-		}
-		return failf("%s already exists; nothing was moved", tilde(dst))
+	if kind == "hook" {
+		dir = sc.hookDir(sc.Kind)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dst := filepath.Join(dir, filepath.Base(rel))
+	if _, ok := cfg.Copied[tilde(dst)]; ok {
+		return failf("%s is a recorded copy of the vault; kennel vault update keeps it, or remove it to link instead", tilde(dst))
+	}
+	already, trashed, err := v.placeLink(rel, dst)
+	if err != nil {
 		return failf("%v", err)
 	}
-	if err := os.Symlink(target, dst); err != nil {
-		return failf("%v", err)
+	if already {
+		fmt.Printf("Already linked: %s → %s\n", tilde(dst), tilde(filepath.Join(v.dir, rel)))
+		return 0
 	}
-	recordVaultLink(dst, target)
-	logf("vault install: linked %s -> %s", dst, target)
-	fmt.Printf("Installed %s for %s\n  %s → %s\n", rel, harness, tilde(dst), tilde(target))
+	fmt.Printf("Installed %s for %s\n  %s → %s\n", rel, harness, tilde(dst), tilde(filepath.Join(v.dir, rel)))
+	if trashed != "" {
+		fmt.Printf("  the original matched the vault and is in the Trash: %s\n", tilde(trashed))
+	}
 	return 0
 }
 
-// vaultLinks finds every link that resolves to rel or into it: the recorded
-// ones, and every entry of each harness's skills folders in the base home and
-// each profile's home. Recorded links that are gone or point elsewhere leave
-// the record.
-func vaultLinks(v *vault, cfg *Config, rel string) ([]string, error) {
-	item, err := filepath.EvalSymlinks(filepath.Join(v.dir, rel))
+// placeLink links dst to the vault item rel. An entry already at dst is
+// kept unless its files equal rel's last commit: then it goes to the Trash
+// and the link takes its place, and a failed link moves it back. A
+// different entry refuses, naming what differs.
+func (v *vault) placeLink(rel, dst string) (already bool, trashed string, err error) {
+	target := filepath.Join(v.dir, rel)
+	fi, lerr := os.Lstat(dst)
+	had := lerr == nil
+	if had && fi.Mode()&fs.ModeSymlink != 0 {
+		if got, _ := os.Readlink(dst); got == target {
+			recordVaultLink(dst, target)
+			return true, "", nil
+		}
+		return false, "", fmt.Errorf("%s already exists; nothing was moved", tilde(dst))
+	}
+	if had {
+		rev, err := v.lastCommit(rel)
+		if err != nil {
+			return false, "", err
+		}
+		changed, err := v.changedFiles(rev, rel, dst)
+		if err != nil {
+			return false, "", err
+		}
+		if len(changed) > 0 {
+			for i, p := range changed {
+				changed[i] = tilde(p)
+			}
+			return false, "", fmt.Errorf("%s differs from the vault's %s (%s); nothing was moved", tilde(dst), rel, strings.Join(changed, ", "))
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return false, "", err
+	}
+	if had {
+		if trashed, err = trash(dst); err != nil {
+			return false, "", err
+		}
+	}
+	if err := os.Symlink(target, dst); err != nil {
+		if had {
+			if rerr := os.Rename(trashed, dst); rerr != nil {
+				return false, "", fmt.Errorf("%v; putting %s back failed too, it is at %s: %v", err, tilde(dst), tilde(trashed), rerr)
+			}
+		}
+		return false, "", err
+	}
+	recordVaultLink(dst, target)
+	logf("vault install: linked %s -> %s", dst, target)
+	if had {
+		logf("vault install: original %s matched %s, moved to %s", dst, rel, trashed)
+	}
+	return false, trashed, nil
+}
+
+// vaultLink is one link on this machine that resolves into a vault item.
+type vaultLink struct {
+	Path      string   `json:"path"`
+	Item      string   `json:"-"`
+	Harnesses []string `json:"harnesses"`         // the harnesses that read the folder it sits in
+	Scope     string   `json:"scope"`             // global, project, or "" when no harness reads its folder
+	Project   string   `json:"project,omitempty"` // the project root, for a project link
+}
+
+// linkIndex finds every link on this machine into the vault: the recorded
+// ones, and every entry of each folder a harness links vault items into (its
+// skills folders, and its hooks folder and home where compat says vault
+// install links there), in the base home and each profile's home. stale lists
+// the recorded paths that are gone or no longer links; it changes nothing.
+func linkIndex(v *vault, cfg *Config) (links []vaultLink, stale []string, err error) {
+	root, err := filepath.EvalSymlinks(v.dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rec, err := readRecordAt(vaultLinksPath())
 	if err != nil && !os.IsNotExist(err) {
-		return nil, err
+		return nil, nil, err
 	}
 	candidates := map[string]bool{}
 	for p := range rec {
 		candidates[p] = true
+	}
+	global := map[string][]string{} // folder -> the harnesses that read it
+	project := map[string][]string{} // folder relative to a project root -> harnesses
+	linksInto := func(kind, h string) bool {
+		c, err := compatCell(kind, h)
+		return err == nil && c.Support == Links
 	}
 	for _, h := range harnessNames {
 		homes := []string{toolBase(cfg, h)}
@@ -334,15 +408,34 @@ func vaultLinks(v *vault, cfg *Config, rel string) ([]string, error) {
 		}
 		for _, hm := range homes {
 			sc := &harnessScope{Kind: "global", Home: hm, cfg: cfg, harness: h}
-			for _, dir := range sc.skillDirs("global") {
+			dirs := sc.skillDirs("global")
+			if linksInto("hook", h) {
+				dirs = append(dirs, sc.hookDir("global"))
+			}
+			if linksInto("statusline", h) {
+				dirs = append(dirs, sc.in("global"))
+			}
+			for _, dir := range dirs {
+				if !slices.Contains(global[dir], h) {
+					global[dir] = append(global[dir], h)
+				}
 				ents, _ := os.ReadDir(dir)
 				for _, e := range ents {
 					candidates[filepath.Join(dir, e.Name())] = true
 				}
 			}
 		}
+		const r = "/kennel-project-root"
+		sc := &harnessScope{Kind: "project", Root: r, cfg: cfg, harness: h}
+		dirs := sc.skillDirs("project")
+		if linksInto("hook", h) {
+			dirs = append(dirs, sc.hookDir("project"))
+		}
+		for _, d := range dirs {
+			rel := strings.TrimPrefix(d, r+"/")
+			project[rel] = append(project[rel], h)
+		}
 	}
-	var linked, stale []string
 	for p := range candidates {
 		// Only a path that is gone or no longer a link leaves the record: a
 		// folder on an unmounted volume still holds its link.
@@ -353,9 +446,38 @@ func vaultLinks(v *vault, cfg *Config, rel string) ([]string, error) {
 			}
 			continue
 		}
-		if real, err := filepath.EvalSymlinks(p); err == nil && (real == item || strings.HasPrefix(real, item+"/")) {
-			linked = append(linked, p)
+		real, err := filepath.EvalSymlinks(p)
+		if err != nil || !strings.HasPrefix(real, root+"/") {
+			continue
 		}
+		parts := strings.SplitN(strings.TrimPrefix(real, root+"/"), "/", 3)
+		if len(parts) < 2 {
+			continue
+		}
+		l := vaultLink{Path: p, Item: parts[0] + "/" + parts[1], Harnesses: []string{}}
+		dir := filepath.Dir(p)
+		if hs, ok := global[dir]; ok {
+			l.Harnesses, l.Scope = hs, "global"
+		} else {
+			for rel, hs := range project {
+				if proj, ok := strings.CutSuffix(dir, "/"+rel); ok {
+					l.Harnesses, l.Scope, l.Project = hs, "project", proj
+					break
+				}
+			}
+		}
+		links = append(links, l)
+	}
+	slices.SortFunc(links, func(a, b vaultLink) int { return strings.Compare(a.Path, b.Path) })
+	return links, stale, nil
+}
+
+// vaultLinks finds every link that resolves to rel or into it, and drops
+// the recorded links that are gone or point elsewhere from the record.
+func vaultLinks(v *vault, cfg *Config, rel string) ([]string, error) {
+	links, stale, err := linkIndex(v, cfg)
+	if err != nil {
+		return nil, err
 	}
 	if len(stale) > 0 {
 		updateRecordAt(vaultLinksPath(), func(rec map[string]string) bool {
@@ -365,7 +487,12 @@ func vaultLinks(v *vault, cfg *Config, rel string) ([]string, error) {
 			return true
 		})
 	}
-	slices.Sort(linked)
+	var linked []string
+	for _, l := range links {
+		if l.Item == rel {
+			linked = append(linked, l.Path)
+		}
+	}
 	return linked, nil
 }
 

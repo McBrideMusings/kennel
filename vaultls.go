@@ -10,12 +10,13 @@ import (
 	"strings"
 )
 
-// vaultItem is one skill, snippet or status line in the vault.
+// vaultItem is one skill, snippet, hook or status line in the vault.
 type vaultItem struct {
-	Name  string   `json:"name"`
-	Item  string   `json:"item"`            // skills/<name>, snippets/<name>.md or statuslines/<name>
-	Path  string   `json:"path"`            // the item in the vault folder
-	Files []string `json:"files,omitempty"` // a skill's files, relative to Path
+	Name  string      `json:"name"`
+	Item  string      `json:"item"`            // skills/<name>, snippets/<name>.md, hooks/<name> or statuslines/<name>
+	Path  string      `json:"path"`            // the item in the vault folder
+	Files []string    `json:"files,omitempty"` // a skill's files, relative to Path
+	Links []vaultLink `json:"links"`           // this machine's links to it; null for a kind no harness links
 }
 
 // vaultCopyState is one [copied] record and whether the vault moved ahead of it.
@@ -31,12 +32,14 @@ type vaultList struct {
 	Dir         string           `json:"dir"`
 	Skills      []vaultItem      `json:"skills"`
 	Snippets    []vaultItem      `json:"snippets"`
+	Hooks       []vaultItem      `json:"hooks"`
 	Statuslines []vaultItem      `json:"statuslines"`
 	Copies      []vaultCopyState `json:"copies"`
 }
 
-// vaultLs lists the vault's skills, snippets and status lines, and each recorded copy with
-// whether its item has a newer commit than the one it was copied from.
+// vaultLs lists the vault's items with the links on this machine to each,
+// and each recorded copy with whether its item has a newer commit than the
+// one it was copied from. It changes nothing.
 func vaultLs(v *vault, args []string) int {
 	asJSON := false
 	for _, a := range args {
@@ -49,8 +52,12 @@ func vaultLs(v *vault, args []string) int {
 	if err != nil {
 		return failf("%v", err)
 	}
-	l := vaultList{Dir: v.dir, Skills: []vaultItem{}, Snippets: []vaultItem{}, Statuslines: []vaultItem{}, Copies: []vaultCopyState{}}
-	for _, kind := range []string{"skills", "snippets", "statuslines"} {
+	links, _, err := linkIndex(v, cfg)
+	if err != nil {
+		return failf("%v", err)
+	}
+	l := vaultList{Dir: v.dir, Skills: []vaultItem{}, Snippets: []vaultItem{}, Hooks: []vaultItem{}, Statuslines: []vaultItem{}, Copies: []vaultCopyState{}}
+	for _, kind := range []string{"skills", "snippets", "hooks", "statuslines"} {
 		ents, err := os.ReadDir(filepath.Join(v.dir, kind))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return failf("%v", err)
@@ -61,6 +68,14 @@ func vaultLs(v *vault, args []string) int {
 				continue
 			}
 			it := vaultItem{Name: e.Name(), Item: kind + "/" + e.Name(), Path: p}
+			if kind != "snippets" {
+				it.Links = []vaultLink{}
+				for _, lk := range links {
+					if lk.Item == it.Item {
+						it.Links = append(it.Links, lk)
+					}
+				}
+			}
 			if kind == "skills" {
 				if !e.IsDir() {
 					continue
@@ -69,8 +84,13 @@ func vaultLs(v *vault, args []string) int {
 				// rest of the vault shows
 				it.Files, _ = listFiles(p)
 				l.Skills = append(l.Skills, it)
-			} else if kind == "statuslines" {
-				if e.Type().IsRegular() {
+			} else if kind == "statuslines" || kind == "hooks" {
+				if !e.Type().IsRegular() {
+					continue
+				}
+				if kind == "hooks" {
+					l.Hooks = append(l.Hooks, it)
+				} else {
 					l.Statuslines = append(l.Statuslines, it)
 				}
 			} else if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") {
@@ -91,8 +111,25 @@ func vaultLs(v *vault, args []string) int {
 	if asJSON {
 		return printJSON(l)
 	}
-	for _, it := range slices.Concat(l.Skills, l.Snippets, l.Statuslines) {
-		fmt.Println(it.Item)
+	for _, it := range slices.Concat(l.Skills, l.Snippets, l.Hooks, l.Statuslines) {
+		switch {
+		case it.Links == nil:
+			fmt.Println(it.Item)
+		case len(it.Links) == 0:
+			fmt.Printf("%s  not linked\n", it.Item)
+		default:
+			fmt.Printf("%s  linked:\n", it.Item)
+			for _, lk := range it.Links {
+				where := strings.Join(lk.Harnesses, ", ")
+				if lk.Project != "" {
+					where += ", project " + tilde(lk.Project)
+				}
+				if where == "" {
+					where = "no harness reads this folder"
+				}
+				fmt.Printf("    %s  (%s)\n", tilde(lk.Path), where)
+			}
+		}
 	}
 	for _, c := range l.Copies {
 		state := "up to date"

@@ -279,6 +279,15 @@ func (sc *harnessScope) skillDirs(scope string) []string {
 	return []string{sc.in(scope, "skills"), agents}
 }
 
+// hookDir is the folder vault install links a hook script into: hooks/ in
+// Claude's home, or the project's .claude/hooks.
+func (sc *harnessScope) hookDir(scope string) string {
+	if scope == "project" {
+		return sc.in(scope, ".claude", "hooks")
+	}
+	return sc.in(scope, "hooks")
+}
+
 func (sc *harnessScope) skills(scope string) ([]skillEntry, error) {
 	vaultRoot, _ := filepath.EvalSymlinks(filepath.Join(dataDir(), "vault"))
 	out := []skillEntry{}

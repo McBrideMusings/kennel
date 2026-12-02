@@ -54,7 +54,7 @@ var compat = []compatRow{
 		Cell{Unsupported, "no harness loads a snippet on its own; vault copy writes it into a project"},
 		Cell{Unsupported, "no harness loads a snippet on its own; vault copy writes it into a project"}},
 	{"hook",
-		Cell{ReadsOnly, "Claude runs the scripts from settings.json itself; harness show hooks lists them, and setup writes only kennel's own edit and sync handlers there"},
+		Cell{Links, "vault install links the script into hooks/; each machine's settings.json picks which hooks run"},
 		Cell{Generates, "setup writes hooks.json entries for tagged scripts when [hooks] codex = true"},
 		Cell{Generates, "setup writes extensions/kennel-hooks.ts for tagged scripts when [hooks] pi = true"}},
 	{"statusline",

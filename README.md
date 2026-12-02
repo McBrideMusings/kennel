@@ -222,15 +222,20 @@ changed the same lines of a file, home's version stays in place and this machine
 file deleted on one side and edited on the other keeps the edit. A vault that already had
 files before its home was set shares no history with home, and sync refuses it.
 
+Items sync one at a time: the vault holds every machine's items, and a machine uses one only
+once `vault install` links it. An entry in a harness folder that is not a link into the vault,
+such as a per-machine variant of a skill, is never touched by join, sync or install.
+
 | Command | Does |
 | --- | --- |
+| `kennel vault join <home>` | writes `[vault] home` into config.toml (creating it when missing) and starts the vault from home's history; links nothing. Refuses a vault with its own history and a config that names another home, and writes no config when home is unreachable. A local path is written absolute, from `~` |
 | `kennel vault add <path> [--kind statusline\|hook]` | copies a skill folder or snippet `.md` into the vault, or with `--kind` one script into `statuslines/` or `hooks/`, commits it, moves the original to `~/.Trash` and puts a link to the vault copy where it was |
-| `kennel vault install <item> <claude\|codex\|pi> [--project <dir>]` | links a vault skill into that harness's global skills folder, or the one at the project's git root (`.claude/skills`, `.agents/skills`, `.pi/skills`); links a vault status line into Claude's home and sets `statusLine` in its `settings.json` to run it, refusing when `statusLine` already runs another command |
+| `kennel vault install <item> <claude\|codex\|pi> [--project <dir>]` | links a vault skill into that harness's global skills folder, or the one at the project's git root (`.claude/skills`, `.agents/skills`, `.pi/skills`); links a vault hook into Claude's `hooks/`, or the project's `.claude/hooks` (each machine's `settings.json` picks which hooks run). An original already at the link's path goes to `~/.Trash` when its files equal the item's last commit; otherwise install refuses, naming each differing file. Links a vault status line into Claude's home and sets `statusLine` in its `settings.json` to run it, refusing when `statusLine` already runs another command |
 | `kennel vault rm <item>` | moves the item to `~/.Trash` and commits its removal; refuses while a link points at it, listing each link |
 | `kennel vault copy <item> <path>` | writes the item's files to `<path>` (inside it when it is a folder) and records `"<path>" = "vault:<item>@<sha>"` in config.toml's `[copied]` table, changing no other line |
 | `kennel vault update <path>` | rewrites a recorded copy to the item's last commit and its `[copied]` sha; refuses a copy whose files differ from the commit it records |
 | `kennel vault unlink <path>` | replaces a link to a vault item with the item's files at its last commit and records it in `[copied]`, so it updates like a copy |
-| `kennel vault ls [--json]` | the vault's skills, snippets and status lines, and each `[copied]` copy with the item's last commit; a copy the vault moved ahead of names its `update` command |
+| `kennel vault ls [--json]` | the vault's skills, snippets, hooks and status lines, each with the links to it on this machine: path, the harnesses that read that folder, and the project for a project link (`not linked` when none); and each `[copied]` copy with the item's last commit; a copy the vault moved ahead of names its `update` command |
 | `kennel vault sync` | merges with `[vault] home` and pushes; prints each conflict copy |
 | `kennel vault status [--json]` | commits ahead of and behind home as of the last sync, and each file under `.conflicts/`; never reaches the network |
 | `kennel vault log <item>` | the item's commits: short sha, time, message |

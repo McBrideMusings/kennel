@@ -7,7 +7,7 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   profile symlinks and share links, `record.go` keeps the links record of share links kennel
   made, `shareedit.go` holds `share add` and `share rm`, which
   rewrite config.toml through `tomledit.go`'s line editors (one share array, the `[copied]` table), `hooks.go` generates Codex and pi hook files from Claude's hook list, `setup.go` is `kennel setup`, which writes kennel's own hooks into Claude's settings.json, those generated files and the embedded `skill/SKILL.md` into each harness,
-  `hookrun.go` is the `kennel hook` wrapper, `vault.go` holds the vault store and `kennel vault`, `vaultcopy.go` its install, rm, copy and update, `vaultls.go` its ls and unlink, `statusline.go` the status line install that writes Claude's `statusLine`, `vaultsync.go` its sync with the optional `[vault] home` git repository and `vault status`,
+  `hookrun.go` is the `kennel hook` wrapper, `vault.go` holds the vault store and `kennel vault`, `vaultcopy.go` its install, rm, copy and update, `vaultls.go` its ls and unlink, `statusline.go` the status line install that writes Claude's `statusLine`, `vaultsync.go` its join and sync with the optional `[vault] home` git repository and `vault status`,
   `compat.go` is the compatibility table every command checks and `kennel compat`,
   `harness.go` is `kennel harness show`, which reads what Claude, Codex or pi gets in one scope,
   `recent.go` is `kennel harness recent`, the project picker's folders,
@@ -17,8 +17,9 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   `main.go` holds the commands and the zsh hook.
 - `kennel env` runs on every `cd` in every shell. Keep it to one config read, one routes
   read and one `git rev-parse`.
-- `link` never moves or deletes anything; it reports and exits 1. `vault add` is the one
-  exception: it moves the original to the Trash and links the vault copy in its place.
+- `link` never moves or deletes anything; it reports and exits 1. `vault add` moves the
+  original to the Trash and links the vault copy in its place; `vault install` does the same
+  only for an original whose files equal the item's last commit.
   `vault update` replaces a copy's files only when they match the vault commit it records.
   `vault unlink` removes only a link into the vault, after the item's files are written beside it.
 - The vault's git calls always pass `--git-dir` and `--work-tree`; the vault has no `.git`;

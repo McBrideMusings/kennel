@@ -20,10 +20,11 @@ and hook scripts that syncs between machines. `kennel help` prints every command
   folder, or run git in the vault yourself.
 - Only items linked on purpose sync. A real folder beside the links belongs to this machine
   or to another app; kennel leaves it alone, and so should you.
-- `kennel vault ls` lists the items and each recorded copy; `kennel vault log <item>` and
+- `kennel vault ls` lists the items, where this machine links each, and each recorded copy; `kennel vault log <item>` and
   `kennel vault show <item>@<rev>` read an item's history.
-- `kennel vault install <item> <claude|codex|pi> [--project <dir>]` links an item into a
-  harness. `kennel vault add <path>` moves a skill folder or snippet into the vault, and
+- `kennel vault install <item> <claude|codex|pi> [--project <dir>]` links a skill, or a hook
+  into Claude's hooks folder; an original with the vault's bytes goes to the Trash, a
+  different one is refused. `kennel vault add <path>` moves a skill folder or snippet into the vault, and
   `--kind statusline|hook` a status line or hook script, and links
   it back. `kennel vault rm <item>` removes an item no link points at.
 - `kennel compat` says what kennel does with each kind of item in Claude, Codex and pi
@@ -33,7 +34,7 @@ and hook scripts that syncs between machines. `kennel help` prints every command
 ## Syncing
 
 - `[vault] home` in `~/.config/kennel/config.toml` names the one home repository every
-  machine syncs with. `kennel vault sync` merges home's commits and pushes this machine's.
+  machine syncs with; `kennel vault join <home>` sets it on a new machine and links nothing. `kennel vault sync` merges home's commits and pushes this machine's.
   It also runs at every session start and after every vault edit.
 - `kennel vault status` reports commits ahead of and behind home without the network, and
   lists conflict copies.
