@@ -298,12 +298,17 @@ func TestVaultSyncRefusesUnrelatedHistory(t *testing.T) {
 		t.Fatal("local-only vault ls failed")
 	}
 	w.setHome(w.bare)
+	vaultB := "--git-dir=" + filepath.Join(w.h, "data-b", "kennel", "vault.git")
+	headB, homeMain := w.gitIn("", vaultB, "rev-parse", "HEAD"), w.gitIn("", "--git-dir="+w.bare, "rev-parse", "main")
 	out, code := vaultRun(t, "sync")
 	if code != 1 {
 		t.Fatalf("sync of an unrelated vault exited %d: %s", code, out)
 	}
 	if w.read("b", "skills/mine/SKILL.md") != "mine\n" || strings.Contains(w.homeFiles(), "skills/mine") {
 		t.Fatal("the refused sync changed something")
+	}
+	if w.gitIn("", vaultB, "rev-parse", "HEAD") != headB || w.gitIn("", "--git-dir="+w.bare, "rev-parse", "main") != homeMain {
+		t.Fatal("the refused sync moved the vault's HEAD or home's main")
 	}
 }
 
