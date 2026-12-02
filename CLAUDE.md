@@ -22,6 +22,8 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   only for an original whose files equal the item's last commit.
   `vault update` replaces a copy's files only when they match the vault commit it records.
   `vault unlink` removes only a link into the vault, after the item's files are written beside it.
+- Only items linked on purpose sync: `vault install` links one item at a time, and kennel never
+  links a whole harness folder or touches an entry in one that is not a link into the vault.
 - The vault's git calls always pass `--git-dir` and `--work-tree`; the vault has no `.git`;
   its only remote is the optional `[vault] home`, which `vaultsync.go` alone talks to.
 - Tests run against a throwaway `HOME` and `KENNEL_CONFIG_DIR`, never the real config.

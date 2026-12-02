@@ -8,7 +8,9 @@ description: "kennel: prove a change works on the real CLI — routing, expiry, 
 1. `admin test` — vet and the Go tests pass.
 2. `bash .claude/skills/project-verify/tools/sandbox.sh` — builds the binary and drives every
    command against a throwaway `HOME`. A pass prints `PASS` on every line and exits 0; it
-   deletes its sandbox.
+   deletes its sandbox. Its vault cases hold the per-item model: only linked items sync, a
+   joining machine links nothing and keeps its own folders, and a link to an item another
+   machine removed shows in that sync, in `vault status` and in `kennel doctor`.
 3. `bash .claude/skills/project-verify/tools/hooks.sh` — runs this Mac's real hook scripts through
    `kennel hook codex|pi` (attribution deny, ask→deny, rewrite→deny, a two-file apply_patch,
    a pi deny), then `kennel setup apply` in a throwaway HOME seeded with copies of the real

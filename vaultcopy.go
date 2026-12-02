@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -369,20 +370,65 @@ func (v *vault) placeLink(rel, dst string) (already bool, trashed string, err er
 // vaultLink is one link on this machine that resolves into a vault item.
 type vaultLink struct {
 	Path      string   `json:"path"`
-	Item      string   `json:"-"`
+	Item      string   `json:"item"`
 	Harnesses []string `json:"harnesses"`         // the harnesses that read the folder it sits in
 	Scope     string   `json:"scope"`             // global, project, or "" when no harness reads its folder
 	Project   string   `json:"project,omitempty"` // the project root, for a project link
+	Dangling  bool     `json:"dangling,omitempty"` // the vault no longer holds Item
+}
+
+// itemKinds are the vault's top-level folders, one per kind of item.
+var itemKinds = []string{"skills", "snippets", "hooks", "statuslines"}
+
+// linkedItem is the vault item the link at p points into, and whether the
+// vault no longer holds it. It resolves the link's own target, so a link to
+// an item home removed still names it; ok is false for a link that points
+// anywhere else.
+func (v *vault) linkedItem(p string) (item string, dangling, ok bool) {
+	t, err := os.Readlink(p)
+	if err != nil {
+		return "", false, false
+	}
+	if !filepath.IsAbs(t) {
+		t = filepath.Join(filepath.Dir(p), t)
+	}
+	rel, err := v.relPath(t)
+	if err != nil {
+		return "", false, false
+	}
+	kind, rest, _ := strings.Cut(rel, "/")
+	name, _, _ := strings.Cut(rest, "/")
+	if name == "" || !slices.Contains(itemKinds, kind) {
+		return "", false, false
+	}
+	item = kind + "/" + name
+	_, err = os.Lstat(filepath.Join(v.dir, item))
+	return item, errors.Is(err, fs.ErrNotExist), true
+}
+
+// heldAt is the last commit at which the vault held rel: its last commit
+// while it exists, else the newest commit before its removal that has it.
+func (v *vault) heldAt(rel string) (string, error) {
+	out, err := v.git("log", "--format=%H", "--", rel)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range strings.Fields(out) {
+		if _, err := v.git("rev-parse", "-q", "--verify", c+":"+rel); err == nil {
+			return c, nil
+		}
+	}
+	return "", fmt.Errorf("no commit holds %s", rel)
 }
 
 // linkIndex finds every link on this machine into the vault: the recorded
 // ones, and every entry of each folder a harness links vault items into (its
 // skills folders, and its hooks folder and home where compat says vault
-// install links there), in the base home and each profile's home. stale lists
-// the recorded paths that are gone or no longer links; it changes nothing.
+// install links there), in the base home and each profile's home. A link to
+// an item the vault no longer holds is listed Dangling. stale lists the
+// recorded paths that are gone or no longer links; it changes nothing.
 func linkIndex(v *vault, cfg *Config) (links []vaultLink, stale []string, err error) {
-	root, err := filepath.EvalSymlinks(v.dir)
-	if err != nil {
+	if _, err := filepath.EvalSymlinks(v.dir); err != nil {
 		return nil, nil, err
 	}
 	rec, err := readRecordAt(vaultLinksPath())
@@ -446,15 +492,11 @@ func linkIndex(v *vault, cfg *Config) (links []vaultLink, stale []string, err er
 			}
 			continue
 		}
-		real, err := filepath.EvalSymlinks(p)
-		if err != nil || !strings.HasPrefix(real, root+"/") {
+		item, dangling, ok := v.linkedItem(p)
+		if !ok {
 			continue
 		}
-		parts := strings.SplitN(strings.TrimPrefix(real, root+"/"), "/", 3)
-		if len(parts) < 2 {
-			continue
-		}
-		l := vaultLink{Path: p, Item: parts[0] + "/" + parts[1], Harnesses: []string{}}
+		l := vaultLink{Path: p, Item: item, Dangling: dangling, Harnesses: []string{}}
 		dir := filepath.Dir(p)
 		if hs, ok := global[dir]; ok {
 			l.Harnesses, l.Scope = hs, "global"

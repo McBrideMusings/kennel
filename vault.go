@@ -24,7 +24,7 @@ const vaultUsage = `usage:
   kennel vault unlink <path>                            replace a link to a vault item with a recorded copy
   kennel vault ls [--json]                              the vault's items, where this machine links each, and each recorded copy
   kennel vault sync                                     merge with [vault] home and push; conflicts go to .conflicts/<host>/
-  kennel vault status [--json]                          commits ahead of and behind home, and each conflict copy (no network)
+  kennel vault status [--json]                          commits ahead of and behind home, each conflict copy and each link to a removed item (no network)
   kennel vault commit --session <id> --harness <h> <file>   commit one vault file an agent edited
   kennel vault hook                                     the edit hook: commit the file a PostToolUse payload on stdin names, when it is in the vault
   kennel vault log <item>                               the item's commits

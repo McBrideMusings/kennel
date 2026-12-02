@@ -598,6 +598,51 @@ func routeRemove(p string) int {
 	return 0
 }
 
+// doctorVault reports how the vault stands without the network, the vault
+// lock or a sweep, and creates no vault: home and ahead/behind, each conflict
+// copy and each link to an item the vault no longer holds, with its fix.
+func doctorVault(cfg *Config, note func(ok bool, format string, a ...any)) {
+	v := vaultAt()
+	if _, err := os.Stat(filepath.Join(v.gitDir, "HEAD")); err != nil {
+		fmt.Printf("      (no vault yet at %s)\n", tilde(v.dir))
+		return
+	}
+	remote, err := vaultRemote()
+	if err != nil {
+		note(false, "%v", err)
+		return
+	}
+	v.remote = remote
+	st := v.state(cfg)
+	switch {
+	case remote == "":
+		note(true, "no [vault] home: this vault never syncs")
+	case !st.Synced:
+		note(true, "home %s: never synced, %d local commits; `kennel vault sync` sends them", remote, st.Ahead)
+	case st.Ahead > 0 || st.Behind > 0:
+		note(true, "home %s: %d ahead, %d behind as of the last sync; `kennel vault sync` evens them", remote, st.Ahead, st.Behind)
+	default:
+		note(true, "home %s: even as of the last sync", remote)
+	}
+	for _, c := range st.Conflicts {
+		// .conflicts/<host>/<path>[.N]: the file it lost to is <path> in the vault
+		parts := strings.SplitN(c, "/", 3)
+		file := c
+		if len(parts) == 3 {
+			file = parts[2]
+		}
+		if ext := filepath.Ext(file); len(ext) > 1 && strings.Trim(ext[1:], "0123456789") == "" {
+			if _, err := os.Lstat(filepath.Join(v.dir, strings.TrimSuffix(file, ext))); err == nil {
+				file = strings.TrimSuffix(file, ext)
+			}
+		}
+		note(false, "conflict copy %s is this machine's side of %s; keep what you want in %s, then delete the copy", tilde(filepath.Join(v.dir, c)), file, tilde(filepath.Join(v.dir, file)))
+	}
+	for _, l := range st.Dangling {
+		note(false, "%s", danglingText(l))
+	}
+}
+
 func cmdDoctor(cfg *Config) int {
 	problems := 0
 	note := func(ok bool, format string, a ...any) {
@@ -662,6 +707,9 @@ func cmdDoctor(cfg *Config) int {
 			note(!o.changed() && o.Problem == "", "%s: %s %s", o.Target, tilde(o.Path), state)
 		}
 	}
+
+	fmt.Println("Vault")
+	doctorVault(cfg, note)
 
 	fmt.Println("Routes")
 	lines, err := readRoutes()

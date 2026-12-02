@@ -144,9 +144,10 @@ func vaultLs(v *vault, args []string) int {
 	return 0
 }
 
-// vaultUnlink replaces a link to a vault skill or snippet with the item's
-// files at its last commit, and records the copy in config.toml's [copied]
-// table. Removing the link deletes no file: the vault keeps the item.
+// vaultUnlink replaces a link to a vault item with the item's files at the
+// last commit that holds it, and records the copy in config.toml's [copied]
+// table. A link to an item home removed gets the files from before the
+// removal. Removing the link deletes no file: the vault keeps the item.
 func vaultUnlink(v *vault, arg string) int {
 	dst, err := filepath.Abs(expand(arg))
 	if err != nil {
@@ -159,20 +160,21 @@ func vaultUnlink(v *vault, arg string) int {
 	if fi.Mode()&fs.ModeSymlink == 0 {
 		return failf("%s is not a link", tilde(dst))
 	}
-	rel, err := v.relPath(dst)
-	if err != nil {
-		return failf("%v", err)
-	}
-	if rel, err = v.topItem(rel); err != nil {
-		return failf("%v", err)
+	rel, dangling, ok := v.linkedItem(dst)
+	if !ok {
+		target, _ := os.Readlink(dst)
+		return failf("%s links to %s, which is no vault item", tilde(dst), tilde(target))
 	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return failf("%v", err)
 	}
-	rev, err := v.lastCommit(rel)
+	rev, err := v.heldAt(rel)
 	if err != nil {
 		return failf("%v", err)
+	}
+	if dangling {
+		logf("vault unlink: %s links to %s, which the vault no longer holds; copying it from %s", dst, rel, rev)
 	}
 	if err := v.placeCopy(cfg, rel, rev, dst, true); err != nil {
 		return failf("%v", err)

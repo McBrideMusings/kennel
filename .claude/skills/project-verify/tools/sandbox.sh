@@ -181,6 +181,13 @@ check "vault install links a hook into Claude's hooks" bash -c "$(declare -f onc
 check "vault install refuses a hook into codex with its compat cell" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; ! onc vault install hooks/guard.sh codex 2>'$S/c.err' && grep -q 'hook in codex: generates: ' '$S/c.err'"
 check "vault ls says where c links each item" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault ls | grep -A1 '^hooks/guard.sh  linked:' | grep -q '~/.claude/hooks/guard.sh  (claude)' && onc vault ls | grep -q '^skills/recomp  not linked'"
 check "this machine's sync brings the hook, never a link to it" bash -c "'$BIN' vault sync >/dev/null && test -f '$V/vault/hooks/guard.sh' && test ! -e '$S/.claude/hooks/guard.sh'"
+# Removed items: this machine removes the hook c linked; c's sync, status and
+# doctor each name c's link and the unlink that keeps a copy.
+check "vault rm on this machine removes a hook only c links" bash -c "'$BIN' vault rm hooks/guard.sh >/dev/null && '$BIN' vault sync >/dev/null && ! git --git-dir='$HOMEGIT' ls-tree -r --name-only main | grep -qx hooks/guard.sh"
+check "c's sync names its link to the removed hook" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault sync 2>&1 | grep -qF '~/.claude/hooks/guard.sh links to hooks/guard.sh, which the vault no longer holds; \`kennel vault unlink ~/.claude/hooks/guard.sh\` keeps a copy'"
+check "c's vault status lists the dangling link" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault status | grep -qF 'dangling ~/.claude/hooks/guard.sh links to hooks/guard.sh'"
+check "c's doctor fails the link and names unlink" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; cd '$C' && onc doctor 2>/dev/null | grep -qF 'FAIL  ~/.claude/hooks/guard.sh links to hooks/guard.sh, which the vault no longer holds; \`kennel vault unlink ~/.claude/hooks/guard.sh\` keeps a copy'"
+check "c's unlink keeps the removed hook as a file" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault unlink '$C/.claude/hooks/guard.sh' >/dev/null && test -f '$C/.claude/hooks/guard.sh' && test ! -L '$C/.claude/hooks/guard.sh' && grep -qx 'exit 0' '$C/.claude/hooks/guard.sh'"
 sed -i '' "s|^home = .*|home = \"$S/missing.git\"|" "$KENNEL_CONFIG_DIR/config.toml"
 check "home unreachable: other commands carry on, vault sync exits 1" bash -c "'$BIN' vault ls >/dev/null 2>&1 && ! '$BIN' vault sync 2>/dev/null"
 check "sync logged" grep -q 'vault sync: .* pulled [0-9]* commits, pushed [0-9]*' "$S/.local/state/kennel/kennel.log"

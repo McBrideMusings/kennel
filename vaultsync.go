@@ -81,6 +81,8 @@ func (v *vault) sync(explicit bool) error {
 	if v.remote == "" {
 		return nil
 	}
+	before := v.topItems("HEAD")
+	defer v.warnRemoved(before)
 	// hack: three tries cover two machines racing; raise it if more machines push at once.
 	for try := 1; try <= 3; try++ {
 		unlockVault()
@@ -121,6 +123,104 @@ func (v *vault) sync(explicit bool) error {
 		logf("vault sync: push %d to %s rejected: %v", try, v.remote, err)
 	}
 	return fmt.Errorf("push to home %s rejected 3 times; run `kennel vault sync` again", v.remote)
+}
+
+// topItems lists the items the vault holds at rev: skills/<name>,
+// snippets/<name>.md, hooks/<name> and statuslines/<name>.
+func (v *vault) topItems(rev string) map[string]bool {
+	items := map[string]bool{}
+	args := []string{"ls-tree", "--name-only", rev, "--"}
+	for _, k := range itemKinds {
+		args = append(args, k+"/")
+	}
+	out, err := v.git(args...)
+	if err != nil {
+		return items
+	}
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		if l != "" {
+			items[l] = true
+		}
+	}
+	return items
+}
+
+// warnRemoved prints each link on this machine to an item the vault held
+// before this sync and no longer holds: home removed it.
+func (v *vault) warnRemoved(before map[string]bool) {
+	after := v.topItems("HEAD")
+	gone := map[string]bool{}
+	for it := range before {
+		if !after[it] {
+			gone[it] = true
+		}
+	}
+	if len(gone) == 0 {
+		return
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		logf("vault sync: home removed %d items; links to them go unchecked: %v", len(gone), err)
+		return
+	}
+	links, _, err := linkIndex(v, cfg)
+	if err != nil {
+		logf("vault sync: home removed %d items; links to them go unchecked: %v", len(gone), err)
+		return
+	}
+	for _, l := range links {
+		if l.Dangling && gone[l.Item] {
+			fmt.Fprintf(os.Stderr, "kennel: %s\n", danglingText(l))
+			logf("vault sync: home removed %s; %s links to it", l.Item, l.Path)
+		}
+	}
+}
+
+// danglingText names a link to a removed item and the two ways to fix it.
+func danglingText(l vaultLink) string {
+	p := tilde(l.Path)
+	return fmt.Sprintf("%s links to %s, which the vault no longer holds; `kennel vault unlink %s` keeps a copy, `rm %s` drops the link", p, l.Item, p, p)
+}
+
+// vaultState is how the vault stands as of the last sync, read without the
+// network: home, commits ahead of and behind it, conflict copies, and links
+// on this machine to items the vault no longer holds.
+type vaultState struct {
+	Home      string      `json:"home"`
+	Synced    bool        `json:"synced"`
+	Ahead     int         `json:"ahead"`
+	Behind    int         `json:"behind"`
+	Conflicts []string    `json:"conflicts"`
+	Dangling  []vaultLink `json:"dangling"`
+}
+
+// state reads vaultState from the vault's git and folders. It commits
+// nothing, so edits not yet swept do not count; with no cfg it lists no
+// dangling links.
+func (v *vault) state(cfg *Config) vaultState {
+	st := vaultState{Home: v.remote, Conflicts: []string{}, Dangling: []vaultLink{}}
+	if v.remote != "" && v.hasRef(homeRef) {
+		st.Synced = true
+		st.Ahead, st.Behind = v.count(homeRef+"..HEAD"), v.count("HEAD.."+homeRef)
+	} else if v.remote != "" {
+		st.Ahead = v.count("HEAD")
+	}
+	filepath.WalkDir(filepath.Join(v.dir, conflictsDir), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(v.dir, p)
+			st.Conflicts = append(st.Conflicts, rel)
+		}
+		return nil
+	})
+	if cfg != nil {
+		links, _, _ := linkIndex(v, cfg)
+		for _, l := range links {
+			if l.Dangling {
+				st.Dangling = append(st.Dangling, l)
+			}
+		}
+	}
+	return st
 }
 
 func (v *vault) report(explicit bool, pulled, pushed int) {
@@ -260,26 +360,8 @@ func vaultStatus(v *vault, args []string) int {
 	if err := v.sweep(); err != nil {
 		return failf("%v", err)
 	}
-	st := struct {
-		Home      string   `json:"home"`
-		Synced    bool     `json:"synced"`
-		Ahead     int      `json:"ahead"`
-		Behind    int      `json:"behind"`
-		Conflicts []string `json:"conflicts"`
-	}{Home: v.remote, Conflicts: []string{}}
-	if v.remote != "" && v.hasRef(homeRef) {
-		st.Synced = true
-		st.Ahead, st.Behind = v.count(homeRef+"..HEAD"), v.count("HEAD.."+homeRef)
-	} else if v.remote != "" {
-		st.Ahead = v.count("HEAD")
-	}
-	filepath.WalkDir(filepath.Join(v.dir, conflictsDir), func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			rel, _ := filepath.Rel(v.dir, p)
-			st.Conflicts = append(st.Conflicts, rel)
-		}
-		return nil
-	})
+	cfg, _ := loadConfig()
+	st := v.state(cfg)
 	if asJSON {
 		b, _ := json.MarshalIndent(st, "", "  ")
 		fmt.Println(string(b))
@@ -295,6 +377,9 @@ func vaultStatus(v *vault, args []string) int {
 	}
 	for _, c := range st.Conflicts {
 		fmt.Println("conflict copy " + c)
+	}
+	for _, l := range st.Dangling {
+		fmt.Println("dangling " + danglingText(l))
 	}
 	return 0
 }

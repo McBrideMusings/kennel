@@ -224,7 +224,10 @@ files before its home was set shares no history with home, and sync refuses it.
 
 Items sync one at a time: the vault holds every machine's items, and a machine uses one only
 once `vault install` links it. An entry in a harness folder that is not a link into the vault,
-such as a per-machine variant of a skill, is never touched by join, sync or install.
+such as a per-machine variant of a skill, is never touched by join, sync or install. When home
+removes an item a link on this machine points at, the sync that removes it prints the link and
+its two fixes: `kennel vault unlink <path>` keeps a copy of the item as it was, removing the link
+drops it. `vault status` and `kennel doctor` keep listing the link until one of them is done.
 
 | Command | Does |
 | --- | --- |
@@ -234,10 +237,10 @@ such as a per-machine variant of a skill, is never touched by join, sync or inst
 | `kennel vault rm <item>` | moves the item to `~/.Trash` and commits its removal; refuses while a link points at it, listing each link |
 | `kennel vault copy <item> <path>` | writes the item's files to `<path>` (inside it when it is a folder) and records `"<path>" = "vault:<item>@<sha>"` in config.toml's `[copied]` table, changing no other line |
 | `kennel vault update <path>` | rewrites a recorded copy to the item's last commit and its `[copied]` sha; refuses a copy whose files differ from the commit it records |
-| `kennel vault unlink <path>` | replaces a link to a vault item with the item's files at its last commit and records it in `[copied]`, so it updates like a copy |
+| `kennel vault unlink <path>` | replaces a link to a vault item with the item's files at its last commit and records it in `[copied]`, so it updates like a copy; a link to an item home removed gets the files from before the removal |
 | `kennel vault ls [--json]` | the vault's skills, snippets, hooks and status lines, each with the links to it on this machine: path, the harnesses that read that folder, and the project for a project link (`not linked` when none); and each `[copied]` copy with the item's last commit; a copy the vault moved ahead of names its `update` command |
 | `kennel vault sync` | merges with `[vault] home` and pushes; prints each conflict copy |
-| `kennel vault status [--json]` | commits ahead of and behind home as of the last sync, and each file under `.conflicts/`; never reaches the network |
+| `kennel vault status [--json]` | commits ahead of and behind home as of the last sync, each file under `.conflicts/`, and each link on this machine to an item the vault no longer holds; never reaches the network |
 | `kennel vault log <item>` | the item's commits: short sha, time, message |
 | `kennel vault show <item>[@<rev>]` | the item at a commit: a file's text, or each file of a skill under a `==> path <==` header |
 | `kennel vault commit --session <id> --harness <h> <file>` | commits one file an agent edited, naming the harness and session |
@@ -350,7 +353,7 @@ works, so no config changes it. A command asked to do what a cell does not allow
 | --- | --- |
 | `kennel which [dir]` | the profile a directory gets (each tool's, when they differ) and each tool's home |
 | `kennel homes <tool>` | each profile's home for one tool, tab-separated, for scripts |
-| `kennel doctor` | config, every shared symlink, every share link, whether opted-in hook files are current, ignored routes, and whether this shell's variables match the route for `$PWD`; exits 1 on any problem |
+| `kennel doctor` | config, every shared symlink, every share link, whether opted-in hook files are current, the vault (home and commits ahead and behind, each conflict copy and each link to a removed item, with its fix; read without the network or a sync), ignored routes, and whether this shell's variables match the route for `$PWD`; exits 1 on any problem |
 
 Every change kennel makes on disk (route edits, expiry drops, homes and links it
 creates) is logged with a timestamp to `~/.local/state/kennel/kennel.log`. The share links
