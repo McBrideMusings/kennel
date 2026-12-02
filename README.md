@@ -199,9 +199,9 @@ rewrite changes the call's input.
 
 ## Vault
 
-The vault keeps skills, snippets and hook scripts, with every change committed. It lives in
+The vault keeps skills, snippets, hook scripts and status line scripts, with every change committed. It lives in
 `~/.local/share/kennel/` (`$XDG_DATA_HOME/kennel/` when set): the files in `vault/`
-(`skills/<name>/`, `snippets/<name>.md`, `hooks/<name>`) and their history in `vault.git/`
+(`skills/<name>/`, `snippets/<name>.md`, `hooks/<name>`, `statuslines/<name>`) and their history in `vault.git/`
 beside it, so the folder holds no `.git`.
 
 With a home set, every machine's vault syncs with one git repository, such as a bare
@@ -224,13 +224,13 @@ files before its home was set shares no history with home, and sync refuses it.
 
 | Command | Does |
 | --- | --- |
-| `kennel vault add <path>` | copies a skill folder or snippet `.md` into the vault, commits it, moves the original to `~/.Trash` and puts a link to the vault copy where it was |
+| `kennel vault add <path> [--kind statusline\|hook]` | copies a skill folder or snippet `.md` into the vault, or with `--kind` one script into `statuslines/` or `hooks/`, commits it, moves the original to `~/.Trash` and puts a link to the vault copy where it was |
 | `kennel vault install <item> <claude\|codex\|pi> [--project <dir>]` | links a vault skill into that harness's global skills folder, or the one at the project's git root (`.claude/skills`, `.agents/skills`, `.pi/skills`) |
 | `kennel vault rm <item>` | moves the item to `~/.Trash` and commits its removal; refuses while a link points at it, listing each link |
 | `kennel vault copy <item> <path>` | writes the item's files to `<path>` (inside it when it is a folder) and records `"<path>" = "vault:<item>@<sha>"` in config.toml's `[copied]` table, changing no other line |
 | `kennel vault update <path>` | rewrites a recorded copy to the item's last commit and its `[copied]` sha; refuses a copy whose files differ from the commit it records |
 | `kennel vault unlink <path>` | replaces a link to a vault item with the item's files at its last commit and records it in `[copied]`, so it updates like a copy |
-| `kennel vault ls [--json]` | the vault's skills and snippets, and each `[copied]` copy with the item's last commit; a copy the vault moved ahead of names its `update` command |
+| `kennel vault ls [--json]` | the vault's skills, snippets and status lines, and each `[copied]` copy with the item's last commit; a copy the vault moved ahead of names its `update` command |
 | `kennel vault sync` | merges with `[vault] home` and pushes; prints each conflict copy |
 | `kennel vault status [--json]` | commits ahead of and behind home as of the last sync, and each file under `.conflicts/`; never reaches the network |
 | `kennel vault log <item>` | the item's commits: short sha, time, message |

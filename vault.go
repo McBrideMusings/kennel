@@ -15,7 +15,7 @@ import (
 )
 
 const vaultUsage = `usage:
-  kennel vault add <path>                               move a skill folder or snippet .md into the vault and link it back
+  kennel vault add <path> [--kind statusline|hook]      move a skill folder, snippet .md or script into the vault and link it back
   kennel vault install <item> <claude|codex|pi> [--project <dir>]   link a vault skill into a harness's skills
   kennel vault rm <item>                                remove an item no link points at
   kennel vault copy <item> <path>                       copy an item into a project and record it in config.toml
@@ -29,8 +29,8 @@ const vaultUsage = `usage:
   kennel vault log <item>                               the item's commits
   kennel vault show <item>[@<rev>]                      the item's files at a commit`
 
-// A vault holds skills (skills/<name>/), snippets (snippets/<name>.md) and
-// hook scripts (hooks/<name>). Its history is a git repository kept beside it
+// A vault holds skills (skills/<name>/), snippets (snippets/<name>.md), hook
+// scripts (hooks/<name>) and status line scripts (statuslines/<name>). Its history is a git repository kept beside it
 // in vault.git, so the vault folder holds no .git; every git call names both
 // directories. With [vault] home set it syncs with that one repository.
 type vault struct {
@@ -102,7 +102,12 @@ func openVault() (*vault, error) {
 			return v, nil
 		}
 	}
-	if _, err := v.git("commit", "-q", "--allow-empty", "-m", "create the vault"); err != nil {
+	// The host and nanosecond time make this root commit unique: two empty
+	// roots made in the same second would share a hash, so two unrelated
+	// vaults would look like one history to sync.
+	host, _ := os.Hostname()
+	msg := fmt.Sprintf("create the vault on %s at %s", host, time.Now().UTC().Format(time.RFC3339Nano))
+	if _, err := v.git("commit", "-q", "--allow-empty", "-m", msg); err != nil {
 		return nil, err
 	}
 	logf("vault created: %s", v.dir)
@@ -132,14 +137,19 @@ func (v *vault) gitWith(opts []string, args ...string) (string, error) {
 
 // stage stages every change under paths, or the whole vault when none are
 // given. It is the vault's one ignore policy: -f so a .gitignore inside an
-// item never keeps its files out, and a pathspec that leaves out the
-// .DS_Store Finder drops into every folder it opens and the .conflicts folder
-// sync writes, which stays on this machine.
+// item never keeps its files out, then the .DS_Store Finder drops into every
+// folder it opens and the .conflicts folder sync writes, which stays on this
+// machine, come back out of the index. They are unstaged rather than left out
+// with an exclude pathspec because git 2.54 then skips an explicit path in a
+// new top-level folder such as statuslines/.
 func (v *vault) stage(paths ...string) error {
 	if len(paths) == 0 {
 		paths = []string{"."}
 	}
-	_, err := v.git(append(append([]string{"add", "-A", "-f", "--"}, paths...), ":(exclude,glob)**/.DS_Store", ":(exclude)"+conflictsDir)...)
+	if _, err := v.git(append([]string{"add", "-A", "-f", "--"}, paths...)...); err != nil {
+		return err
+	}
+	_, err := v.git("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ":(glob)**/.DS_Store", conflictsDir)
 	return err
 }
 
@@ -188,8 +198,8 @@ func (v *vault) sweep() error {
 }
 
 // item turns an argument into a path relative to the vault: a path with a
-// slash as written, or a bare name as skills/<name> or snippets/<name>.md,
-// whichever exists now.
+// slash as written, or a bare name as skills/<name>, snippets/<name>.md,
+// hooks/<name> or statuslines/<name>, whichever exists now.
 func (v *vault) item(arg string) (string, error) {
 	arg = strings.TrimSuffix(arg, "/")
 	if arg == "" || strings.HasPrefix(arg, "/") || arg == ".." || strings.HasPrefix(arg, "../") || strings.Contains(arg, "/../") {
@@ -202,12 +212,12 @@ func (v *vault) item(arg string) (string, error) {
 		}
 		return rel, nil
 	}
-	for _, rel := range []string{filepath.Join("skills", arg), filepath.Join("snippets", arg+".md"), filepath.Join("hooks", arg)} {
+	for _, rel := range []string{filepath.Join("skills", arg), filepath.Join("snippets", arg+".md"), filepath.Join("hooks", arg), filepath.Join("statuslines", arg)} {
 		if _, err := os.Lstat(filepath.Join(v.dir, rel)); err == nil {
 			return rel, nil
 		}
 	}
-	return "", fmt.Errorf("no skill, snippet or hook named %s in %s", arg, tilde(v.dir))
+	return "", fmt.Errorf("no skill, snippet, hook or status line named %s in %s", arg, tilde(v.dir))
 }
 
 func cmdVault(args []string) int {
@@ -247,10 +257,15 @@ func cmdVault(args []string) int {
 	}
 	switch sub {
 	case "add":
-		if len(args) != 1 {
-			return failf("usage: kennel vault add <path>")
+		const use = "usage: kennel vault add <path> [--kind statusline|hook]"
+		kind := ""
+		if len(args) == 3 && args[1] == "--kind" {
+			kind, args = args[2], args[:1]
 		}
-		return vaultAdd(v, args[0])
+		if len(args) != 1 || strings.HasPrefix(args[0], "--") {
+			return failf(use)
+		}
+		return vaultAdd(v, args[0], kind)
 	case "install":
 		return vaultInstall(v, args)
 	case "rm":
@@ -286,10 +301,18 @@ func cmdVault(args []string) int {
 	return failf("unknown vault command %q\n%s", sub, vaultUsage)
 }
 
-// vaultAdd copies a skill folder or snippet file into the vault, commits it,
-// moves the original to the Trash and puts a link to the vault copy in its
-// place. It is the one kennel command that moves a user's files.
-func vaultAdd(v *vault, arg string) int {
+// addKinds are the plain-file kinds vault add --kind files, by their folder.
+var addKinds = map[string]string{"statusline": "statuslines", "hook": "hooks"}
+
+// vaultAdd copies a skill folder, a snippet file, or with kind a status line
+// or hook script into the vault, commits it, moves the original to the Trash
+// and puts a link to the vault copy in its place. It is the one kennel command
+// that moves a user's files.
+func vaultAdd(v *vault, arg, kind string) int {
+	folder, ok := addKinds[kind]
+	if kind != "" && !ok {
+		return failf("unknown --kind %q (statusline, hook)", kind)
+	}
 	src, err := filepath.Abs(expand(arg))
 	if err != nil {
 		return failf("%v", err)
@@ -303,12 +326,16 @@ func vaultAdd(v *vault, arg string) int {
 	case fi.Mode()&fs.ModeSymlink != 0:
 		target, _ := os.Readlink(src)
 		return failf("%s is already a link to %s", tilde(src), tilde(target))
+	case kind != "" && !fi.Mode().IsRegular():
+		return failf("%s is not a file; --kind %s takes one script", tilde(src), kind)
+	case kind != "":
+		rel = filepath.Join(folder, filepath.Base(src))
 	case fi.IsDir():
 		rel = filepath.Join("skills", filepath.Base(src))
 	case fi.Mode().IsRegular() && strings.HasSuffix(src, ".md"):
 		rel = filepath.Join("snippets", filepath.Base(src))
 	default:
-		return failf("%s is not a skill folder or a snippet .md file", tilde(src))
+		return failf("%s is not a skill folder or a snippet .md file; add --kind statusline|hook for a script", tilde(src))
 	}
 	dst := filepath.Join(v.dir, rel)
 	// Compare resolved paths: a folder reached through a link into the vault

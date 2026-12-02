@@ -10,10 +10,10 @@ import (
 	"strings"
 )
 
-// vaultItem is one skill or snippet in the vault.
+// vaultItem is one skill, snippet or status line in the vault.
 type vaultItem struct {
 	Name  string   `json:"name"`
-	Item  string   `json:"item"`            // skills/<name> or snippets/<name>.md
+	Item  string   `json:"item"`            // skills/<name>, snippets/<name>.md or statuslines/<name>
 	Path  string   `json:"path"`            // the item in the vault folder
 	Files []string `json:"files,omitempty"` // a skill's files, relative to Path
 }
@@ -28,13 +28,14 @@ type vaultCopyState struct {
 }
 
 type vaultList struct {
-	Dir      string           `json:"dir"`
-	Skills   []vaultItem      `json:"skills"`
-	Snippets []vaultItem      `json:"snippets"`
-	Copies   []vaultCopyState `json:"copies"`
+	Dir         string           `json:"dir"`
+	Skills      []vaultItem      `json:"skills"`
+	Snippets    []vaultItem      `json:"snippets"`
+	Statuslines []vaultItem      `json:"statuslines"`
+	Copies      []vaultCopyState `json:"copies"`
 }
 
-// vaultLs lists the vault's skills and snippets, and each recorded copy with
+// vaultLs lists the vault's skills, snippets and status lines, and each recorded copy with
 // whether its item has a newer commit than the one it was copied from.
 func vaultLs(v *vault, args []string) int {
 	asJSON := false
@@ -48,8 +49,8 @@ func vaultLs(v *vault, args []string) int {
 	if err != nil {
 		return failf("%v", err)
 	}
-	l := vaultList{Dir: v.dir, Skills: []vaultItem{}, Snippets: []vaultItem{}, Copies: []vaultCopyState{}}
-	for _, kind := range []string{"skills", "snippets"} {
+	l := vaultList{Dir: v.dir, Skills: []vaultItem{}, Snippets: []vaultItem{}, Statuslines: []vaultItem{}, Copies: []vaultCopyState{}}
+	for _, kind := range []string{"skills", "snippets", "statuslines"} {
 		ents, err := os.ReadDir(filepath.Join(v.dir, kind))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return failf("%v", err)
@@ -68,6 +69,10 @@ func vaultLs(v *vault, args []string) int {
 				// rest of the vault shows
 				it.Files, _ = listFiles(p)
 				l.Skills = append(l.Skills, it)
+			} else if kind == "statuslines" {
+				if e.Type().IsRegular() {
+					l.Statuslines = append(l.Statuslines, it)
+				}
 			} else if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") {
 				it.Name = strings.TrimSuffix(e.Name(), ".md")
 				l.Snippets = append(l.Snippets, it)
@@ -86,7 +91,7 @@ func vaultLs(v *vault, args []string) int {
 	if asJSON {
 		return printJSON(l)
 	}
-	for _, it := range append(l.Skills, l.Snippets...) {
+	for _, it := range slices.Concat(l.Skills, l.Snippets, l.Statuslines) {
 		fmt.Println(it.Item)
 	}
 	for _, c := range l.Copies {

@@ -33,7 +33,8 @@ const usage = `kennel — route directories to coding-agent profiles
   kennel hook codex|pi -- <command>        run one Claude hook on that tool's payload
   kennel doctor                            check config, symlinks and this shell's variables
   kennel compat [--json]                   what kennel does with each syncable element in Claude, Codex and pi
-  kennel vault add <path>                  move a skill folder or snippet into the vault, link it back
+  kennel vault add <path> [--kind statusline|hook]
+                                           move a skill folder, snippet or script into the vault, link it back
   kennel vault install <item> <claude|codex|pi> [--project <dir>]
                                            link a vault skill into a harness's global or project skills
   kennel vault rm <item>                   remove a vault item no link points at

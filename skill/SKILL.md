@@ -23,7 +23,8 @@ and hook scripts that syncs between machines. `kennel help` prints every command
 - `kennel vault ls` lists the items and each recorded copy; `kennel vault log <item>` and
   `kennel vault show <item>@<rev>` read an item's history.
 - `kennel vault install <item> <claude|codex|pi> [--project <dir>]` links an item into a
-  harness. `kennel vault add <path>` moves a skill folder or snippet into the vault and links
+  harness. `kennel vault add <path>` moves a skill folder or snippet into the vault, and
+  `--kind statusline|hook` a status line or hook script, and links
   it back. `kennel vault rm <item>` removes an item no link points at.
 - `kennel compat` says what kennel does with each kind of item in Claude, Codex and pi
   (`links`, `generates`, `reads only`, `unsupported`) and why. Run it before assuming a
