@@ -212,15 +212,28 @@ func (v *vault) buildVenv(skill string) (built bool, err error) {
 // skills the vault no longer holds.
 func (v *vault) pruneVenvs() {
 	ents, _ := os.ReadDir(venvsDir())
+	gone := func(skill string) bool {
+		_, err := os.Lstat(filepath.Join(v.dir, "skills", skill))
+		return errors.Is(err, fs.ErrNotExist)
+	}
 	for _, e := range ents {
 		name := e.Name()
+		// A removed skill's failure record and lock file go with its venv.
+		if hidden, ok := strings.CutPrefix(name, "."); ok && !e.IsDir() {
+			for _, ext := range []string{".failed", ".lock"} {
+				if skill, ok := strings.CutSuffix(hidden, ext); ok && skill != "" && gone(skill) {
+					os.Remove(filepath.Join(venvsDir(), name))
+				}
+			}
+			continue
+		}
 		if !e.IsDir() || strings.HasPrefix(name, ".") {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(venvsDir(), name, venvStamp)); err != nil {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(v.dir, "skills", name)); errors.Is(err, fs.ErrNotExist) {
+		if gone(name) {
 			if os.RemoveAll(filepath.Join(venvsDir(), name)) == nil {
 				logf("vault venv: removed %s; the vault no longer holds skills/%s", venvDir(name), name)
 			}

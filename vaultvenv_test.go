@@ -214,6 +214,9 @@ func TestVaultVenvUnlinkedAndRm(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h, ".local", "share", "kennel", "venvs", "recomp")); err == nil {
 		t.Fatal("rm left the skill's venv")
 	}
+	if _, err := os.Stat(filepath.Join(h, ".local", "share", "kennel", "venvs", ".recomp.lock")); err == nil {
+		t.Fatal("rm left the skill's lock file")
+	}
 }
 
 // Without uv, install keeps the link and says what is missing.
