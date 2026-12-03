@@ -49,15 +49,27 @@ type kennelHookGroup struct {
 	Hooks   []codexHandler `json:"hooks"`
 }
 
+// contextHookTimeout is the seconds Claude gives the context hook; its
+// detections stop on their own at contextBudget.
+const contextHookTimeout = 10
+
 // kennelClaudeHooks are the handlers kennel owns in Claude's settings.json:
-// the edit hook always, the session-start sync only when a home is set.
-func kennelClaudeHooks(exe string, sync bool) map[string]kennelHookGroup {
-	run := func(args string) []codexHandler {
-		return []codexHandler{{Type: "command", Command: shellQuote(exe) + " " + args, Timeout: kennelHookTimeout}}
+// the edit hook always, the session-start sync only when a home is set, and
+// the context hook only when a context injects text.
+func kennelClaudeHooks(exe string, sync, contexts bool) map[string]kennelHookGroup {
+	run := func(args string, timeout int) codexHandler {
+		return codexHandler{Type: "command", Command: shellQuote(exe) + " " + args, Timeout: timeout}
 	}
-	out := map[string]kennelHookGroup{"PostToolUse": {Matcher: "Edit|Write|MultiEdit", Hooks: run("vault hook")}}
+	out := map[string]kennelHookGroup{"PostToolUse": {Matcher: "Edit|Write|MultiEdit", Hooks: []codexHandler{run("vault hook", kennelHookTimeout)}}}
+	var start []codexHandler
 	if sync {
-		out["SessionStart"] = kennelHookGroup{Hooks: run("vault sync")}
+		start = append(start, run("vault sync", kennelHookTimeout))
+	}
+	if contexts {
+		start = append(start, run("context hook", contextHookTimeout))
+	}
+	if len(start) > 0 {
+		out["SessionStart"] = kennelHookGroup{Hooks: start}
 	}
 	return out
 }
@@ -66,7 +78,7 @@ func kennelClaudeHooks(exe string, sync bool) map[string]kennelHookGroup {
 // replaced by kennelClaudeHooks, appended last in its event. Every other key,
 // event and group keeps its place and bytes; the result is indented two
 // spaces. When nothing differs but whitespace, current comes back unchanged.
-func claudeSettingsJSON(current []byte, exe string, sync bool) ([]byte, error) {
+func claudeSettingsJSON(current []byte, exe string, sync, contexts bool) ([]byte, error) {
 	src := bytes.TrimSpace(current)
 	if len(src) == 0 {
 		src = []byte("{}")
@@ -131,7 +143,7 @@ func claudeSettingsJSON(current []byte, exe string, sync bool) ([]byte, error) {
 		events[ev] = kept
 	}
 	for _, ev := range []string{"SessionStart", "PostToolUse"} {
-		g, ok := kennelClaudeHooks(exe, sync)[ev]
+		g, ok := kennelClaudeHooks(exe, sync, contexts)[ev]
 		if !ok {
 			continue
 		}
@@ -250,7 +262,7 @@ func planSetup(cfg *Config, exe string) ([]setupOutput, []hookHandler, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		want, err := claudeSettingsJSON(cur, exe, remote != "")
+		want, err := claudeSettingsJSON(cur, exe, remote != "", cfg.hasContextText())
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %v", tilde(path), err)
 		}
@@ -259,26 +271,32 @@ func planSetup(cfg *Config, exe string) ([]setupOutput, []hookHandler, error) {
 			return nil, nil, err
 		}
 	}
-	if cfg.Hooks.Codex {
+	if cfg.writesHooks("codex") {
+		var codex []hookHandler
+		for _, h := range handlers {
+			if h.sharedIn(cfg, "codex") {
+				codex = append(codex, h)
+			}
+		}
 		path := codexHooksPath(cfg)
 		cur, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, nil, err
 		}
 		exists := err == nil
-		want, err := codexHooksJSON(cur, handlers, hooksDir(cfg), exe)
+		want, err := codexHooksJSON(cur, codex, hooksDir(cfg), exe)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %v", path, err)
 		}
 		out = append(out, setupOutput{Target: "codex hooks", Path: path, Want: want, Current: cur, Exists: exists})
 	}
-	if cfg.Hooks.Pi {
+	if cfg.writesHooks("pi") {
 		path := piExtensionPath(cfg)
 		cur, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, nil, err
 		}
-		out = append(out, setupOutput{Target: "pi hooks", Path: path, Want: piExtension(exe), Current: cur, Exists: err == nil})
+		out = append(out, setupOutput{Target: "pi hooks", Path: path, Want: piExtension(exe, cfg.Hooks.Pi), Current: cur, Exists: err == nil})
 	}
 	out = append(out, skillOutputs(cfg)...)
 	return out, handlers, nil
@@ -309,7 +327,7 @@ func cmdSetup(cfg *Config, args []string) int {
 		}
 		items := []item{}
 		for _, h := range handlers {
-			if h.shared(args[1]) {
+			if h.sharedIn(cfg, args[1]) {
 				items = append(items, item{h.Event, h.Matcher, h.wrapped(exe, args[1]), h.Script, h.Tag})
 			}
 		}
@@ -351,7 +369,7 @@ func cmdSetup(cfg *Config, args []string) int {
 }
 
 func setupPlan(cfg *Config, outs []setupOutput, handlers []hookHandler) int {
-	fmt.Printf("Opt-in ([hooks] in %s): codex=%v pi=%v\n", tilde(cfg.Path), cfg.Hooks.Codex, cfg.Hooks.Pi)
+	fmt.Printf("Opt-in ([hooks] in %s): codex=%v pi=%v; contexts inject text: %v\n", tilde(cfg.Path), cfg.Hooks.Codex, cfg.Hooks.Pi, cfg.hasContextText())
 	fmt.Printf("Claude hooks (%s)\n", tilde(claudeSettingsPath(cfg)))
 	problems := 0
 	for _, h := range handlers {
@@ -360,11 +378,11 @@ func setupPlan(cfg *Config, outs []setupOutput, handlers []hookHandler) int {
 			if !kennelOwn(h.Command) {
 				continue
 			}
-			name = "kennel " + h.Command[strings.LastIndex(h.Command, "vault "):]
+			name = "kennel " + ownSubcommand(h.Command)
 		}
 		where := []string{}
 		for _, t := range []string{"codex", "pi"} {
-			if h.shared(t) {
+			if h.sharedIn(cfg, t) {
 				where = append(where, t)
 			}
 		}

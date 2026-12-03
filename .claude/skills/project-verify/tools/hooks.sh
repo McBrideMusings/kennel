@@ -55,11 +55,11 @@ S=$(mktemp -d)
 mkdir -p "$S/.claude" "$S/.codex" "$S/.cfg" "$S/.pi/agent/extensions"
 cp "$H/.claude/settings.json" "$S/.claude/"; ln -s "$H/.claude/hooks" "$S/.claude/hooks"
 cp "$H/.codex/hooks.json" "$S/.codex/"; cp "$H/.pi/agent/extensions/loop-guard.ts" "$S/.pi/agent/extensions/"
-printf '[tools.claude]\nbase="~/.claude"\nshared=[]\n[tools.codex]\nbase="~/.codex"\nshared=[]\n' > "$S/.cfg/config.toml"
+printf '[tools.claude]\nbase="~/.claude"\nshared=[]\n[tools.codex]\nbase="~/.codex"\nshared=[]\n[contexts.rex]\ntext=""\n' > "$S/.cfg/config.toml"
 before=$(cd "$S" && find .codex .pi -type f -not -path '*/skills/kennel/*' -exec shasum {} +)
 HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" setup apply
 after=$(cd "$S" && find .codex .pi -type f -not -path '*/skills/kennel/*' -exec shasum {} +)
-[ "$before" = "$after" ] && pass "opt-in off: .codex hooks and .pi extensions byte-identical" || fail "opt-in off changed files"
+[ "$before" = "$after" ] && pass "opt-in off, no context text: .codex hooks and .pi extensions byte-identical" || fail "opt-in off changed files"
 for d in .claude/skills .codex/skills .pi/agent/skills; do
   cmp -s "$S/$d/kennel/SKILL.md" "$(dirname "$0")/../../../../skill/SKILL.md" && pass "kennel skill written to $d" || fail "kennel skill missing in $d"
 done

@@ -1,0 +1,6 @@
+Rex panes: treat every pane's window, position, size and label as the user's choice. When the user asks you to change a pane (how it renders, or the program running in it), follow these steps in order:
+
+1. Change the pane in place: send it commands or keys (`rex send`, `rex send-key`), or have its program reload itself. Stop here when that makes the change.
+2. Only when you must close the pane, record its placement before closing it: run `kennel context rex-place <block>` and keep its output (session, window, the neighbour block and the side it sits on, split ratio, label, and the `rex run` command that recreates it). Without kennel, read the same from `rex block inspect <block> --json` and `rex window inspect <window> --json`.
+3. Recreate it in that same session and window, at that same spot: run the recorded restore command (`rex run -s <session> -w <window> -b <neighbour> --split <side> --ratio <pct> --label <label> -- <command>`), or `rex move <block> <side> <neighbour> --ratio <pct>` for a pane that still exists. Put it in a new window, a new session or beside your own pane only when the user asks for that.
+4. Run `kennel context rex-place <new block>` (or `rex block ls`) and confirm the window, neighbour, side, ratio and label match what you recorded in step 2. Fix any difference with `rex move` or `rex resize`.

@@ -46,7 +46,7 @@ func TestClaudeSettingsJSONKeepsTheRest(t *testing.T) {
   "permissions": {"allow": ["Bash(ls:*)"]}
 }
 `)
-	out, err := claudeSettingsJSON(cur, "/bin/kennel", false)
+	out, err := claudeSettingsJSON(cur, "/bin/kennel", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,14 +68,14 @@ func TestClaudeSettingsJSONKeepsTheRest(t *testing.T) {
 		post[1].Hooks[0].Command != "'/bin/kennel' vault hook" || post[1].Matcher != "Edit|Write|MultiEdit" {
 		t.Fatalf("PostToolUse groups wrong:\n%s", out)
 	}
-	if again, _ := claudeSettingsJSON(out, "/bin/kennel", false); string(again) != string(out) {
+	if again, _ := claudeSettingsJSON(out, "/bin/kennel", false, false); string(again) != string(out) {
 		t.Fatalf("second pass changed the file:\n%s", again)
 	}
-	synced, _ := claudeSettingsJSON(out, "/bin/kennel", true)
+	synced, _ := claudeSettingsJSON(out, "/bin/kennel", true, false)
 	if json.Unmarshal(synced, &s); len(s.Hooks["SessionStart"]) != 1 || s.Hooks["SessionStart"][0].Hooks[0].Command != "'/bin/kennel' vault sync" {
 		t.Fatalf("home set but no sync hook:\n%s", synced)
 	}
-	if _, err := claudeSettingsJSON([]byte(`{"hooks":`), "/bin/kennel", false); err == nil {
+	if _, err := claudeSettingsJSON([]byte(`{"hooks":`), "/bin/kennel", false, false); err == nil {
 		t.Fatal("malformed settings.json accepted")
 	}
 }

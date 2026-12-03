@@ -35,7 +35,7 @@ var tagLine = regexp.MustCompile(`^#\s*kennel-hook:\s*(\S+)\s*$`)
 // `vault sync`, the binary bare or single-quoted; wrappedCommand is a
 // generated `<kennel> hook <tool> -- /bin/sh -c '<command>'` entry.
 var (
-	ownCommand     = regexp.MustCompile(`^\s*('[^']*'|[^\s'"]+)\s+vault\s+(hook|sync)\s*$`)
+	ownCommand     = regexp.MustCompile(`^\s*('[^']*'|[^\s'"]+)\s+(vault\s+hook|vault\s+sync|context\s+hook)\s*$`)
 	wrappedCommand = regexp.MustCompile(`^\s*('[^']*'|[^\s'"]+)\s+hook\s+(codex|pi)\s+--\s+/bin/sh\s+-c\s+('.*')\s*$`)
 )
 
@@ -51,17 +51,58 @@ func isKennelBinary(word string) bool {
 }
 
 // kennelOwn reports whether a hook command is kennel's own vault hook or
-// sync, as setup writes it in Claude's settings.json or wraps it for Codex.
+// sync or context hook, as setup writes it in Claude's settings.json or wraps it for Codex.
 // A command that only mentions kennel, or runs something else, is not.
-func kennelOwn(command string) bool {
-	if m := ownCommand.FindStringSubmatch(command); m != nil {
-		return isKennelBinary(m[1])
+func kennelOwn(command string) bool { return ownSubcommand(command) != "" }
+
+// ownSubcommand is the kennel subcommand a kennel-own hook command runs
+// ("vault hook", "vault sync" or "context hook"), unwrapping a generated
+// Codex or pi entry; "" for any other command.
+func ownSubcommand(command string) string {
+	if m := ownCommand.FindStringSubmatch(command); m != nil && isKennelBinary(m[1]) {
+		return strings.Join(strings.Fields(m[2]), " ")
 	}
 	if m := wrappedCommand.FindStringSubmatch(command); m != nil && isKennelBinary(m[1]) {
-		inner, ok := shellUnquote(m[3])
-		return ok && kennelOwn(inner)
+		if inner, ok := shellUnquote(m[3]); ok {
+			return ownSubcommand(inner)
+		}
 	}
-	return false
+	return ""
+}
+
+// optedIn reports whether [hooks] carries Claude's shared hooks to target.
+func (c *Config) optedIn(target string) bool {
+	if target == "codex" {
+		return c.Hooks.Codex
+	}
+	return c.Hooks.Pi
+}
+
+// writesHooks reports whether setup writes target's generated hook file:
+// when [hooks] opts it in, or when a context injects text, so the
+// session-start context reaches it without Claude's other hooks. Codex's
+// file needs a [tools.codex] block; pi's a pi home on this machine.
+func (c *Config) writesHooks(target string) bool {
+	if c.optedIn(target) {
+		return true
+	}
+	if !c.hasContextText() {
+		return false
+	}
+	if target == "codex" {
+		_, ok := c.Tools["codex"]
+		return ok
+	}
+	return isDir(filepath.Dir(filepath.Dir(piExtensionPath(c))))
+}
+
+// sharedIn reports whether a handler goes into target's generated file:
+// every shared handler under the [hooks] opt-in, else only the context hook.
+func (h hookHandler) sharedIn(cfg *Config, target string) bool {
+	if !h.shared(target) || !cfg.writesHooks(target) {
+		return false
+	}
+	return cfg.optedIn(target) || ownSubcommand(h.Command) == "context hook"
 }
 
 // shellUnquote reverses shellQuote: one single-quoted word whose quotes
@@ -459,8 +500,13 @@ func piExtensionPath(cfg *Config) string {
 // handlers when it loads and runs each through `kennel hook pi`, so a change
 // to Claude's hook list or tags reaches pi on its next start without a
 // rewrite of this file.
-func piExtension(exe string) []byte {
-	return []byte(strings.ReplaceAll(piExtensionSource, "@KENNEL@", jsString(exe)))
+//
+// guards is the [hooks] pi opt-in: with it, a handler list that fails to
+// load blocks every tool call, since no edit guard could run; without it the
+// list holds only the context hook, and a failure only notifies.
+func piExtension(exe string, guards bool) []byte {
+	s := strings.ReplaceAll(piExtensionSource, "@KENNEL@", jsString(exe))
+	return []byte(strings.ReplaceAll(s, "@GUARDS@", fmt.Sprint(guards)))
 }
 
 func jsString(s string) string {
@@ -471,10 +517,13 @@ func jsString(s string) string {
 const piExtensionSource = `// Written by ` + "`kennel setup apply`" + `; a later apply overwrites it.
 // Runs the Claude Code hooks tagged portable or adapter from pi's
 // session_start, tool_call and tool_result events, each through ` + "`kennel hook pi`" + `.
+// Context a SessionStart hook returns goes into the system prompt as the
+// kennel-context section before every run.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawn, spawnSync } from "node:child_process";
 
 const KENNEL = @KENNEL@;
+const GUARDS = @GUARDS@;
 const CLAUDE_NAME: Record<string, string> = { bash: "Bash", edit: "Edit", write: "Write", read: "Read" };
 
 type Handler = { event: string; matcher: string; command: string };
@@ -509,6 +558,7 @@ function run(command: string, payload: object): Promise<Verdict> {
 export default function (pi: ExtensionAPI) {
 	let handlers: Handler[] = [];
 	let loadError = "";
+	let context = "";
 	const listed = spawnSync(KENNEL, ["setup", "list", "pi"], { encoding: "utf8" });
 	try {
 		if (listed.status !== 0) throw new Error((listed.stderr || String(listed.error)).trim());
@@ -523,16 +573,22 @@ export default function (pi: ExtensionAPI) {
 			if (h.event !== "SessionStart") continue;
 			const payload = { hook_event_name: "SessionStart", source: "startup", cwd: ctx.cwd, session_id: ctx.sessionManager.getSessionId() };
 			try {
-				await run(h.command, payload);
+				const v = await run(h.command, payload);
+				if (v.context) context = context ? context + "\n\n" + v.context : v.context;
 			} catch (e) {
 				ctx.ui.notify("kennel hook failed: " + String((e as Error).message ?? e), "error");
 			}
 		}
 	});
 
+	pi.on("before_agent_start", async (event) => {
+		if (context) event.systemPromptOptions.sections["kennel-context"] = context;
+		return undefined;
+	});
+
 	pi.on("tool_call", async (event, ctx) => {
 		// Without the list no guard runs, so every call is blocked until it loads.
-		if (loadError) return { block: true, reason: "kennel hooks did not load: " + loadError };
+		if (loadError && GUARDS) return { block: true, reason: "kennel hooks did not load: " + loadError };
 		const tool = CLAUDE_NAME[event.toolName] ?? event.toolName;
 		for (const h of handlers) {
 			if (h.event !== "PreToolUse" || !matches(h, tool)) continue;
@@ -614,10 +670,19 @@ func selfPath() (string, error) {
 // the shared list that home uses: its profile's own, else the tool's.
 func unsharedHookHomes(cfg *Config) []string {
 	var out []string
+	for _, u := range unsharedHookTools(cfg) {
+		out = append(out, u[1])
+	}
+	return out
+}
+
+// unsharedHookTools is unsharedHookHomes with each line's tool: {tool, line}.
+func unsharedHookTools(cfg *Config) [][2]string {
+	var out [][2]string
 	for _, w := range []struct {
 		tool, entry string
 		on          bool
-	}{{"codex", "hooks.json", cfg.Hooks.Codex}, {"pi", "extensions", cfg.Hooks.Pi}} {
+	}{{"codex", "hooks.json", cfg.writesHooks("codex")}, {"pi", "extensions", cfg.writesHooks("pi")}} {
 		t, ok := cfg.Tools[w.tool]
 		if !w.on || !ok {
 			continue
@@ -632,22 +697,27 @@ func unsharedHookHomes(cfg *Config) []string {
 			if own {
 				list = fmt.Sprintf("[profiles.%s] %s shared", prof, w.tool)
 			}
-			out = append(out, fmt.Sprintf("[profiles.%s] %s home %s never sees %s: add %q to %s", prof, w.tool, tilde(h), tilde(filepath.Join(t.Base, w.entry)), w.entry, list))
+			out = append(out, [2]string{w.tool, fmt.Sprintf("[profiles.%s] %s home %s never sees %s: add %q to %s", prof, w.tool, tilde(h), tilde(filepath.Join(t.Base, w.entry)), w.entry, list)})
 		}
 	}
 	return out
 }
 
-// reportUnshared prints each unshared home and returns the exit status.
+// reportUnshared prints each unshared home and returns the exit status: 1
+// when a home misses a file [hooks] opts into. A home that misses only the
+// context hook is a warning, so a config without [hooks] keeps exiting 0.
 func reportUnshared(cfg *Config) int {
-	missed := unsharedHookHomes(cfg)
-	for _, m := range missed {
-		fmt.Fprintf(os.Stderr, "kennel: %s\n", m)
+	code := 0
+	for _, u := range unsharedHookTools(cfg) {
+		m := u[1]
+		if cfg.optedIn(u[0]) {
+			fmt.Fprintf(os.Stderr, "kennel: %s\n", m)
+			code = 1
+		} else {
+			fmt.Fprintf(os.Stderr, "kennel: warning: %s, so sessions there get no context text\n", m)
+		}
 	}
-	if len(missed) > 0 {
-		return 1
-	}
-	return 0
+	return code
 }
 
 func trunc(s string, n int) string {

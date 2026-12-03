@@ -61,6 +61,10 @@ and hook scripts that syncs between machines. `kennel help` prints every command
 - `kennel setup apply` writes kennel's own wiring: its hooks in Claude's settings.json, the
   Codex hooks.json and pi extension that `[hooks]` in the config opts into, and this skill
   into each harness found on the machine. `kennel setup plan` shows what it would change.
+- `[contexts.<name>]` in the config gives a `detect` shell command and a `text` or `file`;
+  kennel's SessionStart hook injects the text into every Claude, Codex and pi session started
+  where `detect` exits 0. `rex` and `wheel` are built in. `kennel context` lists each and
+  whether this shell matches it. Edit a context's text in the config, never in a harness file.
 - `kennel doctor` checks the config, links, shares, routes, the vault and setup, and names
   the command that fixes each problem. Run it first when something kennel manages looks
   wrong.

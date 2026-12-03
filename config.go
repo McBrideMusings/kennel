@@ -89,6 +89,7 @@ type Config struct {
 	Profiles map[string]map[string]string   // profile → tool → home
 	Shared   map[string]map[string][]string // profile → tool → its own shared list, when it has one
 	Copied   map[string]copyOrigin          // a copy's absolute path → the vault item and commit it came from
+	Contexts map[string]*AgentContext       // [contexts] merged over the built-ins
 }
 
 // copyOrigin is a [copied] value, "vault:<item>@<sha>": the vault item a copy
@@ -194,6 +195,7 @@ type rawConfig struct {
 	Tools    map[string]rawTool                `toml:"tools"`
 	Profiles map[string]map[string]profileTool `toml:"profiles"`
 	Copied   map[string]string                 `toml:"copied"`
+	Contexts map[string]rawContext             `toml:"contexts"`
 }
 
 func home() string {
@@ -253,6 +255,7 @@ func loadConfig() (*Config, error) {
 
 	cfg := &Config{Path: path, Hooks: raw.Hooks, Tools: map[string]*Tool{}, Profiles: map[string]map[string]string{}, Shared: map[string]map[string][]string{}, Shares: map[string]*Share{}, Copied: map[string]copyOrigin{}}
 	var problems []string
+	cfg.Contexts, problems = buildContexts(raw.Contexts)
 	for p, v := range raw.Copied {
 		o, ok := parseCopyOrigin(v)
 		switch abs := expand(p); {

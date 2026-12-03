@@ -100,8 +100,10 @@ func capture(t *testing.T, file **os.File, f func() int) (string, int) {
 	return string(b), code
 }
 
+const noContexts = "[contexts.rex]\ntext = \"\"\n"
+
 func TestHooksOptInOffWritesNothing(t *testing.T) {
-	h, cfg := hookSandbox(t, "")
+	h, cfg := hookSandbox(t, noContexts)
 	// The kennel skill lands in ~/.codex/skills and ~/.pi/agent/skills either way.
 	codexBefore, _ := os.ReadFile(filepath.Join(h, ".codex", "hooks.json"))
 	piBefore := snapshot(t, filepath.Join(h, ".pi", "agent", "extensions"))
@@ -179,7 +181,7 @@ func TestHooksApplyCodexKeepsForeignAndIsStable(t *testing.T) {
 }
 
 func TestHooksApplyPiWritesExtension(t *testing.T) {
-	h, cfg := hookSandbox(t, "[hooks]\npi = true\n")
+	h, cfg := hookSandbox(t, "[hooks]\npi = true\n"+noContexts)
 	quiet(t, func() int { return cmdSetup(cfg, []string{"apply"}) })
 	b, err := os.ReadFile(filepath.Join(h, ".pi", "agent", "extensions", "kennel-hooks.ts"))
 	if err != nil || !strings.Contains(string(b), `["setup", "list", "pi"]`) {

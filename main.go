@@ -31,9 +31,13 @@ const usage = `kennel — route directories to coding-agent profiles
                                            show, create or remove the cross-tool links in [shares]
   kennel share add|rm <share> <item>... | --link <path>...
                                            add or remove a share's items or links and their links
-  kennel setup plan|apply                  show or write kennel's hooks in Claude, Codex ([hooks]) and pi ([hooks]), and its skill
+  kennel setup plan|apply                  show or write kennel's hooks in Claude, Codex and pi, and its skill
   kennel setup list codex|pi               the shared hooks as JSON, wrapped for that tool
   kennel hook codex|pi -- <command>        run one Claude hook on that tool's payload
+  kennel context [list]                    each [contexts] entry (Rex, Wheel, ...) and whether this shell is in it
+  kennel context hook                      the SessionStart hook: inject every matching context's text
+  kennel context rex-place [block] [--json]
+                                           a Rex pane's window, neighbour, side, ratio and label, and the command that recreates it there
   kennel doctor                            check config, symlinks and this shell's variables
   kennel compat [--json]                   what kennel does with each syncable element in Claude, Codex and pi
   kennel vault add <path> [--kind statusline|hook]
@@ -101,6 +105,11 @@ const configHelp = `Config: ~/.config/kennel/config.toml (KENNEL_CONFIG_DIR move
   codex = true                  # rewrite ~/.codex/hooks.json entries into ~/.claude/hooks
   pi    = true                  # write ~/.pi/agent/extensions/kennel-hooks.ts
 
+  [contexts.rex]                # optional: overrides the built-in rex and wheel entries
+  detect = '[ "$TERM_PROGRAM" = rex ]'   # /bin/sh; exit 0 means the session runs inside it
+  text   = "..."                # injected at session start; or file = "contexts/rex.md"
+                                # (relative to this folder); text = "" turns one off
+
 A hook script reaches Codex and pi only with a "# kennel-hook: portable" or
 "# kennel-hook: adapter" line in its first 20 lines.
 
@@ -133,6 +142,8 @@ func run(args []string) int {
 		return cmdMCP(args[1:])
 	case "compat":
 		return cmdCompat(args[1:])
+	case "context":
+		return cmdContext(args[1:])
 	case "init":
 		if len(args) != 2 || (args[1] != "zsh" && args[1] != "bash" && args[1] != "fish") {
 			return failf("usage: kennel init zsh|bash|fish")

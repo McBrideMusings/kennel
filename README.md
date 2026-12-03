@@ -141,11 +141,14 @@ change. Run it on every machine; a second run with nothing new rewrites nothing.
 
 - **Claude's hooks.** In `<claude base>/settings.json`, a `PostToolUse` group on
   `Edit|Write|MultiEdit` runs `kennel vault hook`, and, when `[vault] home` is set, a
-  `SessionStart` group runs `kennel vault sync`. Setup owns every handler whose command runs
-  `kennel vault hook` or `kennel vault sync`, under any path to the binary, and replaces them
-  with its own; every other key, event and group keeps its place.
-- **Codex's and pi's hooks**, as the `[hooks]` table below opts in. kennel's own two
-  handlers go to both: the edit hook as an adapter, the sync as portable.
+  `SessionStart` group runs `kennel vault sync`, and, when a context has text (see
+  [Contexts](#contexts)), `kennel context hook`. Setup owns every handler whose command runs
+  `kennel vault hook`, `kennel vault sync` or `kennel context hook`, under any path to the
+  binary, and replaces them with its own; every other key, event and group keeps its place.
+- **Codex's and pi's hooks**, as the `[hooks]` table below opts in. kennel's own handlers
+  go to both: the edit hook as an adapter, the sync and the context hook as portable. The
+  context hook goes to both even with `[hooks]` off, alone, whenever a context has text:
+  Codex's file needs a `[tools.codex]` block, pi's a pi home on this machine.
 - **The kennel skill.** `skills/kennel/SKILL.md` in the global skills folder of each harness
   whose home exists on this machine: how routes, the vault, sync and setup work. The text
   ships inside the binary, so it always matches this version's commands. Setup leaves a
@@ -196,6 +199,43 @@ failed hook that lets the call run, into a `deny` with the same reason, and a re
 (`updatedInput`), which Codex honours only beside `allow`, into a `deny` naming the
 rewritten command. Under pi, `ask` opens a confirm dialog, `deny` blocks the call and a
 rewrite changes the call's input.
+
+## Contexts
+
+A context is the runtime environment an agent session starts in: a terminal host,
+multiplexer or wrapper, such as Rex, Wheel or Wheelhouse. Each one has a `detect` shell
+command, which exits 0 inside it, and the text kennel injects into every Claude, Codex and
+pi session that starts there. Every context that matches injects its own text, in name order.
+
+```toml
+[contexts.rex]                       # built in; a table replaces only the keys it sets
+detect = '[ "$TERM_PROGRAM" = rex ] || [ -n "$REX_BLOCK" ]'
+file   = "contexts/rex.md"           # or text = "..."; a relative file is read from beside config.toml
+
+[contexts.tmux]
+detect = '[ -n "$TMUX" ]'
+text   = "You run inside tmux; open new panes with tmux split-window."
+```
+
+Two contexts are built in. `rex` matches a Rex pane and injects how to change a pane in place,
+and how to record and restore its place when it must be closed. `wheel` matches a Wheel pane
+(`WHEEL_PANE`) or a Wheelhouse agent (`WH_RUN`) and has no text until you give it one.
+`text = ""` turns a context off; a context with no text never runs its detection. `detect`
+runs through `/bin/sh -c` with stdin closed and output discarded; every detection runs at
+once, and one still running after 2 seconds is killed and counts as no match.
+
+`kennel context hook` is the `SessionStart` hook setup writes: it prints Claude's
+`hookSpecificOutput.additionalContext` JSON when anything matches and nothing otherwise, and
+always exits 0, sending a broken config or a slow detection to stderr. Codex reads the same
+JSON from its `SessionStart` hook. pi has no event that adds context at session start: its
+extension collects the text in `session_start` and sets it as the `kennel-context` system
+prompt section in `before_agent_start`, so the model has it from the first turn.
+
+| Command | Does |
+| --- | --- |
+| `kennel context` | each context, whether this shell is inside it, where its text comes from, and its detect |
+| `kennel context hook` | the hook: the matching texts as Claude's SessionStart JSON |
+| `kennel context rex-place [block] [--json]` | a Rex pane's session, window, neighbour, side, ratio and label, and the `rex run` command that recreates it there; with no block, `$REX_BLOCK` |
 
 ## Vault
 
