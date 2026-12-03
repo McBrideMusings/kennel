@@ -23,8 +23,8 @@ func TestUseRoutesOneTool(t *testing.T) {
 	env := func() string { out, _ := quiet(t, func() int { return cmdEnv(cfg, false) }); return out }
 	workEnv := "export CLAUDE_CONFIG_DIR=" + shellQuote(filepath.Join(h, ".claude-work")) + "\nexport CODEX_HOME=" + shellQuote(filepath.Join(h, ".codex-work")) + "\n"
 
-	if _, code := quiet(t, func() int { return cmdUse(cfg, []string{"personal", "claude", "3h", "30m"}) }); code != 0 {
-		t.Fatalf("use personal claude 3h 30m exited %d", code)
+	if _, code := quiet(t, func() int { return cmdUse(cfg, []string{"personal", "claude", "--until", "3h 30m"}) }); code != 0 {
+		t.Fatalf("use personal claude --until '3h 30m' exited %d", code)
 	}
 	if got, want := env(), "unset CLAUDE_CONFIG_DIR\nexport CODEX_HOME="+shellQuote(filepath.Join(h, ".codex-work"))+"\n"; got != want {
 		t.Errorf("env after use personal claude:\n%s\nwant:\n%s", got, want)
@@ -47,7 +47,7 @@ func TestUseRoutesOneTool(t *testing.T) {
 	}
 
 	// use work for 1d covers the 2h personal row but not the permanent one.
-	quiet(t, func() int { return cmdUse(cfg, []string{"personal", "claude", "2h"}) })
+	quiet(t, func() int { return cmdUse(cfg, []string{"personal", "claude", "--until=2h"}) })
 	quiet(t, func() int { return cmdUse(cfg, []string{"work"}) })
 	lines, _ = readRoutes()
 	var rows []string
@@ -63,8 +63,8 @@ func TestUseRoutesOneTool(t *testing.T) {
 	if d := time.Until(exp); d < 23*time.Hour || d > 25*time.Hour {
 		t.Errorf("default expiry is %v from now, want 1d", d)
 	}
-	if _, code := quiet(t, func() int { return cmdUse(cfg, []string{"work", "eow"}) }); code == 0 {
-		t.Error("use work eow succeeded, want a refusal")
+	if _, code := quiet(t, func() int { return cmdUse(cfg, []string{"work", "--until", "eow"}) }); code == 0 {
+		t.Error("use work --until eow succeeded, want a refusal")
 	}
 }
 

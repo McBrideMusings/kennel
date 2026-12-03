@@ -159,7 +159,7 @@ func dropExpired() ([]routeLine, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
+	now := clock()
 	var kept, dropped []routeLine
 	for _, l := range lines {
 		if l.isRoute() && l.expired(now) {
@@ -212,11 +212,20 @@ func resolve(cfg *Config, lines []routeLine, dir string) map[string]string {
 // resolveMatch is resolve for a directory already turned into matchDir's
 // answer, for the tools named.
 func resolveMatch(cfg *Config, lines []routeLine, md string, tools ...string) map[string]string {
+	got := map[string]string{}
+	for tool, l := range resolveRows(cfg, lines, md, tools...) {
+		got[tool] = l.profile
+	}
+	return got
+}
+
+// resolveRows is resolveMatch giving each tool the row that won it.
+func resolveRows(cfg *Config, lines []routeLine, md string, tools ...string) map[string]routeLine {
 	// Git reports repo paths with symlinks resolved, so both sides of the
 	// comparison are resolved too.
 	md = canonical(md)
-	now := time.Now()
-	got := map[string]string{}
+	now := clock()
+	got := map[string]routeLine{}
 	bestLen := map[string]int{}
 	for _, l := range lines {
 		if !l.isRoute() || l.expired(now) {
@@ -232,12 +241,15 @@ func resolveMatch(cfg *Config, lines []routeLine, md string, tools ...string) ma
 		for _, tool := range tools {
 			// >= lets a later row at the same path win: addRoute appends.
 			if best, seen := bestLen[tool]; l.routes(tool) && (!seen || len(p) >= best) {
-				got[tool], bestLen[tool] = l.profile, len(p)
+				got[tool], bestLen[tool] = l, len(p)
 			}
 		}
 	}
 	return got
 }
+
+// clock is the one source of now for writing and expiring routes; tests set it.
+var clock = time.Now
 
 // canonical resolves symlinks in p, or returns p unchanged when it does not
 // exist (a route may name a directory not created yet).

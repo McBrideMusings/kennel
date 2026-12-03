@@ -198,12 +198,26 @@ func resolveScope(cfg *Config, arg, harness string) (*harnessScope, error) {
 		}
 		sc.Profile = resolveMatch(cfg, lines, md, harness)[harness]
 	}
-	sc.Home = cfg.Profiles[sc.Profile][harness]
-	if sc.Home == "" {
-		sc.defaultHome = true
-		sc.Home = toolBase(cfg, harness)
-	}
+	sc.Home, sc.defaultHome = profileHome(cfg, sc.Profile, harness)
 	return sc, nil
+}
+
+// profileHome is the home a profile gives a harness, and whether that is the
+// base home it uses with its variable unset.
+func profileHome(cfg *Config, profile, harness string) (string, bool) {
+	if h := cfg.Profiles[profile][harness]; h != "" {
+		return h, false
+	}
+	return toolBase(cfg, harness), true
+}
+
+// claudeJSON is the .claude.json a Claude home reads: in the home when its
+// variable is set, else in ~.
+func claudeJSON(dir string, defaultHome bool) string {
+	if defaultHome {
+		return filepath.Join(home(), ".claude.json")
+	}
+	return filepath.Join(dir, ".claude.json")
 }
 
 // show reads one section: a Project block for a project scope, then Global.
@@ -779,12 +793,8 @@ func (sc *harnessScope) mcp(scope string) ([]mcpEntry, error) {
 	}
 	switch sc.harness {
 	case "claude":
-		// Claude keeps user servers, and each project's local ones, in
-		// .claude.json: in the home when its variable is set, else in ~.
-		cj := filepath.Join(home(), ".claude.json")
-		if !sc.defaultHome {
-			cj = filepath.Join(sc.Home, ".claude.json")
-		}
+		// Claude keeps user servers, and each project's local ones, in .claude.json.
+		cj := claudeJSON(sc.Home, sc.defaultHome)
 		var c struct {
 			MCPServers map[string]mcpServer `json:"mcpServers"`
 			Projects   map[string]struct {
