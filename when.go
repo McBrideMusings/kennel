@@ -14,7 +14,13 @@ var (
 	durationShape = regexp.MustCompile(`^(\d+[a-z])+$`)
 )
 
-const whenHelp = "a duration, units y m w d h m s largest first (1d, 3h30m, 1w2d, 1y6m; a lone m is minutes), or a last day, 2026-08-15"
+const whenHelp = "a duration, units y m w d h m s largest first (1d, 3h30m, 1w2d, 1y6m; a lone m is minutes), a last day, 2026-08-15, or billing: the next billing date of the account each tool leaves"
+
+// billingWord is the one word --until takes: it names a moment read from a
+// login file, which no phrase grammar could compute.
+const billingWord = "billing"
+
+func isBilling(w string) bool { return strings.EqualFold(strings.TrimSpace(w), billingWord) }
 
 // durationOrder ranks the units largest first; "mo" and "min" are the two
 // readings of m.

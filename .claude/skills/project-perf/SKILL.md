@@ -21,7 +21,7 @@ subdirectory the last route matches. The script times 100 calls of `kennel env` 
 
 | Measure | Limit | Today |
 | --- | --- | --- |
-| ms per `kennel env` call, 2000 routes | none set | 40.5–157 |
+| ms per `kennel env` call, 2000 routes | none set | 36–38 at load average 10 on 14 cores; 40.5–157 at 290–358 |
 | same, 1 route | — | 40–42 |
 | bare `git rev-parse --git-common-dir`, same moment | — | 30–32 |
 
@@ -40,6 +40,6 @@ reads its stdin. The script times 50 bare runs of the hook and 50 runs through
 
 | Measure | Limit | Today |
 | --- | --- | --- |
-| added ms per wrapped call, 2000 routes | none set | -79 (bare 214, wrapped 135), at load average 284 on 14 cores: noise |
+| added ms per wrapped call, 2000 routes | none set | 43–45 (bare 8–9, wrapped 52–53) at load average 10 on 14 cores |
 
 A limit gets set the same way as env latency's, from a run at load under the core count.

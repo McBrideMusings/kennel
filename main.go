@@ -15,10 +15,13 @@ import (
 
 const usage = `kennel — route directories to coding-agent profiles
 
-  kennel use <profile> [tool...] [when]    route this folder's repo, or the folder, for 1d unless told
+  kennel use <profile> [tool...] [--until <when> | --permanent]
+                                           route this folder's repo, or the folder (until 1d unless told)
+  kennel default [<profile> [tool...] [--until <when> | --permanent]]
+                                           show or set the profile for every folder with no route (until 1d unless told)
   kennel route list                        routes and profiles
-  kennel route add <path> <profile> [tool...] [when] [--permanent]
-                                           route a directory (expires in 1d unless told)
+  kennel route add <path> <profile> [tool...] [--until <when> | --permanent]
+                                           route a directory (until 1d unless told)
   kennel route rm <path>                   delete a directory's route
   kennel route prune                       delete expired routes now
   kennel which [dir]                       the profile and homes a directory gets
@@ -157,6 +160,8 @@ func run(args []string) int {
 		return cmdRoute(cfg, args[1:])
 	case "use":
 		return cmdUse(cfg, args[1:])
+	case "default":
+		return cmdDefault(cfg, args[1:])
 	case "homes":
 		if len(args) != 2 {
 			return failf("usage: kennel homes <tool>")
@@ -379,7 +384,7 @@ func routeList(cfg *Config) int {
 	if err != nil {
 		return failf("%v", err)
 	}
-	now := time.Now()
+	now := clock()
 	fmt.Printf("Routes (%s):\n", tilde(routesPath()))
 	any := false
 	for _, l := range lines {
@@ -441,112 +446,230 @@ func unknownTools(cfg *Config, l routeLine) []string {
 	return out
 }
 
+// routeArgs is what use, default and route add read after their path: the
+// profile, the tools the row routes, and how long it lasts.
+type routeArgs struct {
+	profile   string
+	tools     []string
+	until     string
+	permanent bool
+}
+
+// parseRouteArgs reads `<profile> [tool...] [--until <when> | --permanent]`.
+// A word that is not a tool is refused, with the --until form when it reads
+// as an end time.
+func parseRouteArgs(cfg *Config, args []string) (routeArgs, error) {
+	var r routeArgs
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-p" || a == "--permanent":
+			r.permanent = true
+		case a == "--until":
+			if i+1 == len(args) || strings.TrimSpace(args[i+1]) == "" {
+				return r, fmt.Errorf("--until needs an end time: %s", whenHelp)
+			}
+			i++
+			r.until = args[i]
+		case strings.HasPrefix(a, "--until="):
+			r.until = strings.TrimPrefix(a, "--until=")
+			if strings.TrimSpace(r.until) == "" {
+				return r, fmt.Errorf("--until needs an end time: %s", whenHelp)
+			}
+		case strings.HasPrefix(a, "-") && a != "-":
+			return r, fmt.Errorf("unknown flag %s", a)
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) == 0 {
+		return r, fmt.Errorf("no profile given")
+	}
+	r.profile = pos[0]
+	if _, ok := cfg.Profiles[r.profile]; !ok {
+		return r, fmt.Errorf("no [profiles.%s] in %s (profiles: %s)", r.profile, cfg.Path, strings.Join(cfg.profileNames(), ", "))
+	}
+	for _, a := range pos[1:] {
+		if _, ok := cfg.Tools[a]; ok {
+			if !slices.Contains(r.tools, a) {
+				r.tools = append(r.tools, a)
+			}
+			continue
+		}
+		if strings.EqualFold(a, "until") {
+			return r, fmt.Errorf("give an end time with --until <when>: %s", whenHelp)
+		}
+		if _, err := parseWhen(a, clock()); err == nil || isBilling(a) {
+			return r, fmt.Errorf("%q is not a tool; give an end time with --until %s", a, a)
+		}
+		return r, fmt.Errorf("%q is not a tool (tools: %s)", a, strings.Join(cfg.toolNames(), ", "))
+	}
+	if r.permanent && r.until != "" {
+		return r, fmt.Errorf("give --until or --permanent, not both")
+	}
+	return r, nil
+}
+
 // cmdUse routes the folder kennel would match from here: the main repo's
 // root inside a repo or linked worktree, else the folder itself.
 func cmdUse(cfg *Config, args []string) int {
-	if len(args) < 1 {
-		return failf("usage: kennel use <profile> [tool...] [when]")
+	r, err := parseRouteArgs(cfg, args)
+	if err != nil {
+		return failf("%v\nusage: kennel use <profile> [tool...] [--until <when> | --permanent]", err)
 	}
 	dir, err := os.Getwd()
 	if err != nil {
 		return failf("%v", err)
 	}
-	return addRoute(cfg, tilde(matchDir(dir)), args[0], args[1:], false)
+	return addRoute(cfg, tilde(matchDir(dir)), r)
 }
 
-func routeAdd(cfg *Config, args []string) int {
-	permanent := false
-	var pos []string
-	for _, a := range args {
-		if a == "-p" || a == "--permanent" {
-			permanent = true
-		} else {
-			pos = append(pos, a)
-		}
+// cmdDefault sets or shows the route on /, which every folder with no longer
+// route of its own falls back to.
+func cmdDefault(cfg *Config, args []string) int {
+	if len(args) == 0 {
+		return showDefault(cfg)
 	}
-	if len(pos) < 2 {
-		return failf("usage: kennel route add <path> <profile> [tool...] [when] [--permanent]")
-	}
-	path, err := normalizeRoutePath(pos[0])
+	r, err := parseRouteArgs(cfg, args)
 	if err != nil {
-		return failf("%v", err)
+		return failf("%v\nusage: kennel default [<profile> [tool...] [--until <when> | --permanent]]", err)
 	}
-	return addRoute(cfg, path, pos[1], pos[2:], permanent)
+	return addRoute(cfg, "/", r)
 }
 
-// addRoute writes one row: rest is the tools it routes, then the expiry. Each
-// row already at path gives up the tools the new row takes, so a narrower
-// switch leaves the other tools where they were.
-func addRoute(cfg *Config, path, profile string, rest []string, permanent bool) int {
-	if _, ok := cfg.Profiles[profile]; !ok {
-		return failf("no [profiles.%s] in %s (profiles: %s)", profile, cfg.Path, strings.Join(cfg.profileNames(), ", "))
-	}
-	var tools []string
-	for len(rest) > 0 {
-		if _, ok := cfg.Tools[rest[0]]; !ok {
-			break
-		}
-		if !slices.Contains(tools, rest[0]) {
-			tools = append(tools, rest[0])
-		}
-		rest = rest[1:]
-	}
-	now := time.Now()
-	expires := ""
-	switch {
-	case permanent && len(rest) > 0:
-		return failf("give an expiry or --permanent, not both")
-	case permanent:
-	default:
-		when := "1d"
-		if len(rest) > 0 {
-			when = strings.Join(rest, " ")
-		}
-		t, err := parseWhen(when, now)
-		if err != nil {
-			if len(rest) == 1 {
-				return failf("%v (tools: %s)", err, strings.Join(cfg.toolNames(), ", "))
-			}
-			return failf("%v", err)
-		}
-		expires = t.UTC().Format(time.RFC3339)
-	}
-	if len(tools) == len(cfg.toolNames()) {
-		tools = nil
-	}
-
+func showDefault(cfg *Config) int {
 	lines, err := readRoutes()
 	if err != nil {
 		return failf("%v", err)
 	}
+	rows := resolveRows(cfg, lines, "/", cfg.toolNames()...)
+	fmt.Println("Default, for folders with no route of their own:")
+	for _, tool := range cfg.toolNames() {
+		l, ok := rows[tool]
+		if !ok {
+			fmt.Printf("  %-8s (none: %s)\n", tool, tilde(toolBase(cfg, tool)))
+			continue
+		}
+		fmt.Printf("  %-8s %s%s\n", tool, l.profile, untilText(l.expires))
+	}
+	return 0
+}
+
+func routeAdd(cfg *Config, args []string) int {
+	const usage = "usage: kennel route add <path> <profile> [tool...] [--until <when> | --permanent]"
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return failf("%s", usage)
+	}
+	r, err := parseRouteArgs(cfg, args[1:])
+	if err != nil {
+		return failf("%v\n%s", err, usage)
+	}
+	path, err := normalizeRoutePath(args[0])
+	if err != nil {
+		return failf("%v", err)
+	}
+	return addRoute(cfg, path, r)
+}
+
+// untilText is the end of a route as the commands print it.
+func untilText(expires string) string {
+	if t, ok := expiryTime(expires); ok {
+		return " (until " + t.Local().Format("2006-01-02 15:04 MST") + ")"
+	}
+	return " (permanent)"
+}
+
+// addRoute writes the rows r asks for at path. Each row already at path
+// gives up the tools a new row takes, so a narrower switch leaves the other
+// tools where they were. --until billing writes one row per distinct billing
+// moment, since each tool's account renews on its own day.
+func addRoute(cfg *Config, path string, r routeArgs) int {
+	now := clock()
+	lines, err := readRoutes()
+	if err != nil {
+		return failf("%v", err)
+	}
+	type row struct {
+		entry  routeLine
+		source string
+	}
+	var rows []row
+	tools := r.tools
+	if len(tools) == len(cfg.toolNames()) {
+		tools = nil
+	}
+	switch {
+	case r.permanent:
+		rows = []row{{entry: routeLine{path: path, profile: r.profile, tools: tools}}}
+	case isBilling(r.until):
+		routed := tools
+		if routed == nil {
+			routed = cfg.toolNames()
+		}
+		// The account being left is the one whose month runs out.
+		leaving := resolveRows(cfg, lines, expand(path), routed...)
+		for _, tool := range routed {
+			t, src, err := nextBilling(cfg, tool, leaving[tool].profile, now)
+			if err != nil {
+				return failf("--until billing for %s: %v", tool, err)
+			}
+			exp := t.UTC().Format(time.RFC3339)
+			i := slices.IndexFunc(rows, func(w row) bool { return w.entry.expires == exp })
+			if i < 0 {
+				rows = append(rows, row{entry: routeLine{path: path, profile: r.profile, expires: exp}})
+				i = len(rows) - 1
+			}
+			rows[i].entry.tools = append(rows[i].entry.tools, tool)
+			rows[i].source = strings.TrimPrefix(rows[i].source+", "+tool+"'s billing date from "+src, ", ")
+		}
+		if len(rows) == 1 && tools == nil {
+			rows[0].entry.tools = nil
+		}
+	default:
+		when := r.until
+		if when == "" {
+			when = "1d"
+		}
+		t, err := parseWhen(when, now)
+		if err != nil {
+			return failf("%v", err)
+		}
+		rows = []row{{entry: routeLine{path: path, profile: r.profile, tools: tools, expires: t.UTC().Format(time.RFC3339)}}}
+	}
+
 	if lines == nil {
 		for _, h := range strings.Split(strings.TrimRight(routesHeader, "\n"), "\n") {
 			lines = append(lines, routeLine{raw: h})
 		}
 	}
 	// Rows at one path stack and the newest wins tool by tool, so a short
-	// switch falls back to the row under it when it expires. A row the new one
+	// switch falls back to the row under it when it expires. A row a new one
 	// covers for every tool it routes, for as long as it lasts, can never win
 	// again and goes.
-	entry := routeLine{path: path, profile: profile, tools: tools, expires: expires}
-	var kept []routeLine
-	for _, l := range lines {
-		if l.isRoute() && samePath(l.path, path) && shadows(cfg, entry, l) {
-			logf("route replaced: %s -> %s", l.format(), entry.format())
-			fmt.Printf("Replaced: %s\n", l.format())
-			continue
+	for _, w := range rows {
+		var kept []routeLine
+		for _, l := range lines {
+			if l.isRoute() && samePath(l.path, path) && shadows(cfg, w.entry, l) {
+				logf("route replaced: %s -> %s", l.format(), w.entry.format())
+				fmt.Printf("Replaced: %s\n", l.format())
+				continue
+			}
+			kept = append(kept, l)
 		}
-		kept = append(kept, l)
+		lines = append(kept, w.entry)
 	}
-	if err := writeRoutes(append(kept, entry)); err != nil {
+	if err := writeRoutes(lines); err != nil {
 		return failf("%v", err)
 	}
-	logf("route added: %s", entry.format())
-	until := ""
-	if t, ok := expiryTime(expires); ok {
-		until = " (until " + t.Local().Format("2006-01-02 15:04") + ")"
+	for _, w := range rows {
+		logf("route added: %s", w.entry.format())
+		until := untilText(w.entry.expires)
+		if w.source != "" {
+			until = strings.TrimSuffix(until, ")") + ", " + w.source + ")"
+		}
+		fmt.Printf("Added: %s%s\n", w.entry.format(), until)
 	}
-	fmt.Printf("Added: %s%s\n", entry.format(), until)
 	return 0
 }
 
