@@ -362,14 +362,16 @@ func cmdRoute(cfg *Config, args []string) int {
 		if len(args) != 1 {
 			return failf("usage: kennel route rm <path>")
 		}
-		return routeRemove(args[0])
+		return routeRemove(cfg, args[0])
 	case "prune":
 		dropped, err := dropExpired()
 		if err != nil {
 			return failf("%v", err)
 		}
 		for _, l := range dropped {
-			fmt.Printf("dropped expired route: %s\n", l.format())
+			for _, one := range perTool(cfg, l) {
+				fmt.Printf("dropped expired route: %s\n", one.format())
+			}
 		}
 		if len(dropped) == 0 {
 			fmt.Println("nothing expired")
@@ -590,18 +592,15 @@ func addRoute(cfg *Config, path string, r routeArgs) int {
 	if err != nil {
 		return failf("%v", err)
 	}
-	type row struct {
-		entry  routeLine
-		source string
-	}
-	var rows []row
+	sources := map[string]string{} // tool -> where its billing date came from
+	var rows []routeLine
 	tools := r.tools
 	if len(tools) == len(cfg.toolNames()) {
 		tools = nil
 	}
 	switch {
 	case r.permanent:
-		rows = []row{{entry: routeLine{path: path, profile: r.profile, tools: tools}}}
+		rows = []routeLine{{path: path, profile: r.profile, tools: tools}}
 	case isBilling(r.until):
 		routed := tools
 		if routed == nil {
@@ -615,16 +614,16 @@ func addRoute(cfg *Config, path string, r routeArgs) int {
 				return failf("--until billing for %s: %v", tool, err)
 			}
 			exp := t.UTC().Format(time.RFC3339)
-			i := slices.IndexFunc(rows, func(w row) bool { return w.entry.expires == exp })
+			i := slices.IndexFunc(rows, func(w routeLine) bool { return w.expires == exp })
 			if i < 0 {
-				rows = append(rows, row{entry: routeLine{path: path, profile: r.profile, expires: exp}})
+				rows = append(rows, routeLine{path: path, profile: r.profile, expires: exp})
 				i = len(rows) - 1
 			}
-			rows[i].entry.tools = append(rows[i].entry.tools, tool)
-			rows[i].source = strings.TrimPrefix(rows[i].source+", "+tool+"'s billing date from "+src, ", ")
+			rows[i].tools = append(rows[i].tools, tool)
+			sources[tool] = tool + "'s billing date from " + src
 		}
 		if len(rows) == 1 && tools == nil {
-			rows[0].entry.tools = nil
+			rows[0].tools = nil
 		}
 	default:
 		when := r.until
@@ -635,7 +634,7 @@ func addRoute(cfg *Config, path string, r routeArgs) int {
 		if err != nil {
 			return failf("%v", err)
 		}
-		rows = []row{{entry: routeLine{path: path, profile: r.profile, tools: tools, expires: t.UTC().Format(time.RFC3339)}}}
+		rows = []routeLine{{path: path, profile: r.profile, tools: tools, expires: t.UTC().Format(time.RFC3339)}}
 	}
 
 	if lines == nil {
@@ -650,27 +649,46 @@ func addRoute(cfg *Config, path string, r routeArgs) int {
 	for _, w := range rows {
 		var kept []routeLine
 		for _, l := range lines {
-			if l.isRoute() && samePath(l.path, path) && shadows(cfg, w.entry, l) {
-				logf("route replaced: %s -> %s", l.format(), w.entry.format())
-				fmt.Printf("Replaced: %s\n", l.format())
+			if l.isRoute() && samePath(l.path, path) && shadows(cfg, w, l) {
+				logf("route replaced: %s -> %s", l.format(), w.format())
+				for _, one := range perTool(cfg, l) {
+					fmt.Printf("Replaced: %s\n", one.format())
+				}
 				continue
 			}
 			kept = append(kept, l)
 		}
-		lines = append(kept, w.entry)
+		lines = append(kept, w)
 	}
 	if err := writeRoutes(lines); err != nil {
 		return failf("%v", err)
 	}
 	for _, w := range rows {
-		logf("route added: %s", w.entry.format())
-		until := untilText(w.entry.expires)
-		if w.source != "" {
-			until = strings.TrimSuffix(until, ")") + ", " + w.source + ")"
+		logf("route added: %s", w.format())
+		for _, one := range perTool(cfg, w) {
+			until := untilText(one.expires)
+			if src := sources[strings.Join(one.tools, "")]; src != "" {
+				until = strings.TrimSuffix(until, ")") + ", " + src + ")"
+			}
+			fmt.Printf("Added: %s%s\n", one.format(), until)
 		}
-		fmt.Printf("Added: %s%s\n", w.entry.format(), until)
 	}
 	return 0
+}
+
+// perTool splits a row into one per tool it routes, which is how every command
+// that changes routes prints it. With no tools configured it is the row itself.
+func perTool(cfg *Config, l routeLine) []routeLine {
+	var out []routeLine
+	for _, t := range l.effectiveTools(cfg) {
+		one := l
+		one.tools = []string{t}
+		out = append(out, one)
+	}
+	if out == nil {
+		out = []routeLine{l}
+	}
+	return out
 }
 
 // shadows reports whether row n, added after old at the same path, wins every
@@ -692,7 +710,7 @@ func shadows(cfg *Config, n, old routeLine) bool {
 	return !ot.After(nt)
 }
 
-func routeRemove(p string) int {
+func routeRemove(cfg *Config, p string) int {
 	path, err := normalizeRoutePath(p)
 	if err != nil {
 		return failf("%v", err)
@@ -707,7 +725,9 @@ func routeRemove(p string) int {
 		// Compare the path field only, so `rm work` can't match a profile name.
 		if l.isRoute() && samePath(l.path, path) {
 			logf("route removed: %s", l.format())
-			fmt.Printf("Removed: %s\n", l.format())
+			for _, one := range perTool(cfg, l) {
+				fmt.Printf("Removed: %s\n", one.format())
+			}
 			removed++
 			continue
 		}

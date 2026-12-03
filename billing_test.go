@@ -42,6 +42,24 @@ func codexAuth(t *testing.T, dir, payload string) {
 	os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"tokens":{"id_token":"`+tok+`"}}`), 0o600)
 }
 
+// ownSources checks there is one Added line per tool, naming its own login file
+// under claude and codex and no other tool's.
+func ownSources(t *testing.T, out, claude, codex string) {
+	t.Helper()
+	files := map[string]string{"claude": claude, "codex": codex}
+	for tool, other := range map[string]string{"claude": "codex", "codex": "claude"} {
+		var got []string
+		for _, line := range strings.Split(out, "\n") {
+			if strings.HasPrefix(line, "Added: ") && strings.Contains(line, ":"+tool+" ") {
+				got = append(got, line)
+			}
+		}
+		if len(got) != 1 || !strings.Contains(got[0], tool+"'s billing date from "+files[tool]) || strings.Contains(got[0], other+"'s") {
+			t.Errorf("%s: want one Added line naming only its own date source:\n%s", tool, out)
+		}
+	}
+}
+
 // --until billing reads the date of the account each tool leaves, writes one
 // row per distinct moment, and refuses, writing nothing, when a login file
 // cannot give a date.
@@ -73,9 +91,7 @@ func TestUseUntilBilling(t *testing.T) {
 	if got := strings.Join(rows, "|"); got != want {
 		t.Errorf("rows = %s\nwant %s", got, want)
 	}
-	if !strings.Contains(out, "claude's billing date from ~/.claude.json") {
-		t.Errorf("output does not name the file the date came from:\n%s", out)
-	}
+	ownSources(t, out, "~/.claude.json", "~/.codex/auth.json")
 
 	// The default now leaves work, so work's files give the date; when both
 	// agree, one row routes every tool.
@@ -85,6 +101,8 @@ func TestUseUntilBilling(t *testing.T) {
 	codexAuth(t, filepath.Join(h, ".codex-work"), `{"https://api.openai.com/auth":{"chatgpt_subscription_active_until":"2026-10-14T15:45:22Z"}}`)
 	if out, code := quiet(t, func() int { return cmdDefault(cfg, []string{"personal", "--until", "billing"}) }); code != 0 {
 		t.Fatalf("default personal --until billing exited %d: %s", code, out)
+	} else {
+		ownSources(t, out, "~/.claude-work/.claude.json", "~/.codex-work/auth.json")
 	}
 	lines, _ = readRoutes()
 	if got := lines[len(lines)-1].format(); got != "/ personal 2026-12-14T15:45:22Z" {

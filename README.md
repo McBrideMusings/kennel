@@ -349,6 +349,9 @@ kennel route rm ~/Projects/client-x
 kennel route list
 ```
 
+`use`, `default`, `route add`, `route rm` and `route prune` print one line per tool, whether the routes file holds the
+change as one row or several.
+
 `kennel default` writes a row on `/`, which matches every folder, so any longer route
 still wins; `kennel route rm /` removes it.
 
