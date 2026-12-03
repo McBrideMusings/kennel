@@ -3,9 +3,14 @@ test *args:
     go vet ./...
     go test ./... {{args}}
 
-# Install kennel into ~/go/bin; new shells pick it up through the ~/.zshrc hook
+# Install kennel into ~/go/bin here and on every machine in .env's KENNEL_HOSTS, each built
+# for its own OS and CPU, and rsync .env and CLAUDE.local.md to each (CLAUDE.local.md has the setup)
 install:
-    go install .
+    bash tools/deploy.sh
+
+# Check deploy.sh's OS and CPU mapping
+deploy-check:
+    bash tools/deploy.sh --self-test
 
 # Check this machine's config, symlinks and shell variables
 doctor:

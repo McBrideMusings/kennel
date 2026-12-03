@@ -29,3 +29,5 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   its only remote is the optional `[vault] home`, which `vaultsync.go` alone talks to.
 - Tests run against a throwaway `HOME` and `KENNEL_CONFIG_DIR`, never the real config.
 - Verify with the `project-verify` skill; `just test` is the build check.
+- `just install` (`tools/deploy.sh`) deploys to every machine in `.env`'s `KENNEL_HOSTS`;
+  `.env` and `CLAUDE.local.md` are untracked and hold every host name and account.

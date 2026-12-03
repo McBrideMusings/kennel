@@ -209,7 +209,7 @@ repository on an always-on machine:
 
 ```toml
 [vault]
-home = "agent:.local/share/kennel/home.git"   # any git URL; no key = the vault never syncs
+home = "box:.local/share/kennel/home.git"     # any git URL; no key = the vault never syncs
 ```
 
 `kennel vault sync` commits local changes, merges home's `main` and pushes. Every other vault

@@ -6,3 +6,7 @@
 *.db
 .beads-credential-key
 .beads/proxieddb/
+
+# Per-machine deploy settings and notes (CLAUDE.local.md says what .env holds)
+.env
+CLAUDE.local.md

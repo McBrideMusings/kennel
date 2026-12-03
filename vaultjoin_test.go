@@ -277,10 +277,10 @@ func TestSetVaultHome(t *testing.T) {
 func TestHomeArg(t *testing.T) {
 	t.Setenv("HOME", "/Users/x")
 	for in, want := range map[string]string{
-		"ssh://box/home.git":     "ssh://box/home.git",
-		"agent:~/vault/home.git": "agent:~/vault/home.git",
-		"~/vault/home.git":       "~/vault/home.git",
-		"/srv/home.git":          "/srv/home.git",
+		"ssh://box/home.git":   "ssh://box/home.git",
+		"box:~/vault/home.git": "box:~/vault/home.git",
+		"~/vault/home.git":     "~/vault/home.git",
+		"/srv/home.git":        "/srv/home.git",
 	} {
 		if got, err := homeArg(in); err != nil || got != want {
 			t.Errorf("homeArg(%q) = %q, %v; want %q", in, got, err, want)
