@@ -184,10 +184,10 @@ func TestHooksApplyPiWritesExtension(t *testing.T) {
 	h, cfg := hookSandbox(t, "[hooks]\npi = true\n"+noContexts)
 	quiet(t, func() int { return cmdSetup(cfg, []string{"apply"}) })
 	b, err := os.ReadFile(filepath.Join(h, ".pi", "agent", "extensions", "kennel-hooks.ts"))
-	if err != nil || !strings.Contains(string(b), `["setup", "list", "pi"]`) {
+	if err != nil || !strings.Contains(string(b), `["hook", "list", "pi"]`) {
 		t.Fatalf("extension missing or wrong: %v", err)
 	}
-	out, _ := quiet(t, func() int { return cmdSetup(cfg, []string{"list", "pi"}) })
+	out, _ := quiet(t, func() int { return cmdHook([]string{"list", "pi"}) })
 	var items []struct{ Event, Matcher, Tag string }
 	json.Unmarshal([]byte(out), &items)
 	if len(items) != 3 || items[0].Tag != "portable" || items[1].Matcher != "Edit|Write" || items[2].Event != "PostToolUse" || items[2].Tag != "adapter" {

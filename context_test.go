@@ -123,14 +123,15 @@ func TestClaudeSettingsContextHook(t *testing.T) {
 	var s claudeSettings
 	json.Unmarshal(out, &s)
 	ss := s.Hooks["SessionStart"]
-	if len(ss) != 1 || len(ss[0].Hooks) != 2 || ss[0].Hooks[1].Command != "'/bin/kennel' context hook" || ss[0].Hooks[1].Timeout != contextHookTimeout {
+	if len(ss) != 1 || len(ss[0].Hooks) != 2 || ss[0].Hooks[1].Command != "'/bin/kennel' hook context" || ss[0].Hooks[1].Timeout != contextHookTimeout {
 		t.Fatalf("SessionStart:\n%s", out)
 	}
-	if !kennelOwn("'/bin/kennel' context hook") || ownSubcommand("'/k/kennel' hook codex -- /bin/sh -c ''\\''/k/kennel'\\'' context hook'") != "context hook" {
+	// The older spelling, in files an earlier setup wrote, still reads as kennel's.
+	if !kennelOwn("'/bin/kennel' context hook") || ownSubcommand("'/k/kennel' hook codex -- /bin/sh -c ''\\''/k/kennel'\\'' context hook'") != "hook context" {
 		t.Fatal("context hook not recognised as kennel's own")
 	}
 	off, _ := claudeSettingsJSON(out, "/bin/kennel", false, false)
-	if strings.Contains(string(off), "context hook") || strings.Contains(string(off), "SessionStart") {
+	if strings.Contains(string(off), "hook context") || strings.Contains(string(off), "SessionStart") {
 		t.Fatalf("context hook kept with no context text:\n%s", off)
 	}
 }
@@ -148,16 +149,16 @@ func TestContextHookReachesCodexAndPiWithoutOptIn(t *testing.T) {
 	var f codexFile
 	json.Unmarshal(b, &f)
 	all := string(b)
-	if !strings.Contains(all, "context hook") || strings.Contains(all, "path-guard.sh") || strings.Contains(all, "guard.sh'") {
+	if !strings.Contains(all, "hook context") || strings.Contains(all, "path-guard.sh") || strings.Contains(all, "guard.sh'") {
 		t.Fatalf("hooks.json:\n%s", all)
 	}
 	if ss := f.Hooks["SessionStart"]; len(ss) != 2 || !strings.Contains(all, "herdr-agent-state.sh") {
 		t.Fatalf("SessionStart groups:\n%s", all)
 	}
-	out, _ := quiet(t, func() int { return cmdSetup(cfg, []string{"list", "pi"}) })
+	out, _ := quiet(t, func() int { return cmdHook([]string{"list", "pi"}) })
 	var items []struct{ Event, Command string }
 	json.Unmarshal([]byte(out), &items)
-	if len(items) != 1 || items[0].Event != "SessionStart" || !strings.Contains(items[0].Command, "context hook") {
+	if len(items) != 1 || items[0].Event != "SessionStart" || !strings.Contains(items[0].Command, "hook context") {
 		t.Fatalf("list pi = %s", out)
 	}
 	ext, _ := os.ReadFile(filepath.Join(h, ".pi", "agent", "extensions", "kennel-hooks.ts"))

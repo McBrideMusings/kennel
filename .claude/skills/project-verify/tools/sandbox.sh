@@ -71,7 +71,7 @@ check "homes lists each profile" bash -c "'$BIN' homes codex | grep -q '^persona
 check "zsh hook sets and clears" bash -c "zsh -f -c 'export HOME=$S KENNEL_CONFIG_DIR=$KENNEL_CONFIG_DIR; eval \"\$($BIN init zsh)\"; cd $S/Work; [[ \$CLAUDE_CONFIG_DIR == $S/.claude-work ]] || exit 1; cd $S; [[ -z \${CLAUDE_CONFIG_DIR-} ]]'"
 check "doctor fails before setup" bash -c "! '$BIN' doctor | grep -q 'claude hooks: .* is current'"
 check "setup apply" "$BIN" setup apply
-check "setup wired kennel's edit hook" bash -c "jq -e '.hooks.PostToolUse[] | select(.matcher==\"Edit|Write|MultiEdit\") | .hooks[] | select(.command|endswith(\" vault hook\"))' '$S/.claude/settings.json' >/dev/null"
+check "setup wired kennel's edit hook" bash -c "jq -e '.hooks.PostToolUse[] | select(.matcher==\"Edit|Write|MultiEdit\") | .hooks[] | select(.command|endswith(\" hook vault\"))' '$S/.claude/settings.json' >/dev/null"
 check "doctor passes with hook vars" bash -c "cd '$S/Work' && eval \"\$('$BIN' env)\" && '$BIN' doctor"
 rm "$S/.codex-work/skills" && mkdir "$S/.codex-work/skills"
 check "link reports a blocked item" bash -c "! '$BIN' link"

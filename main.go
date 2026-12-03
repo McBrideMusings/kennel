@@ -5,7 +5,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +16,28 @@ import (
 )
 
 const usage = `kennel — route directories to coding-agent profiles
+
+  kennel use work --until 3h               this repo uses the work accounts for 3 hours
+  kennel which                             the profile and homes this folder gets, and why
+  kennel doctor --fix                      create what config asks for, then check everything
+
+  kennel use <profile> [tool...] [--until <when> | --permanent]
+                                           route this folder's repo (until 1d unless told)
+  kennel default [<profile> ...]           the profile for folders with no route of their own
+  kennel route list|add|rm|prune           manage routes
+  kennel which [dir]                       the profile and homes a directory gets
+  kennel doctor [--fix] [--json]           check, or fix then check, this machine against the config
+  kennel share add|rm|undo|prune           cross-tool links in [shares]
+  kennel vault ls|add|install|rm|sync|...  the synced skills, snippets and hooks
+  kennel context [list] | rex-place        session-start text per runtime environment (Rex, Wheel)
+  kennel harness show|recent               what Claude, Codex or pi gets in a scope
+  kennel file log|show   kennel compat     a file's history; what each harness supports
+  kennel homes <tool>    kennel init <sh>  each profile's home; the shell hook
+  kennel help all                          every command and flag
+  kennel help config                       the config file format
+`
+
+const usageAll = `kennel — every command
 
   kennel use <profile> [tool...] [--until <when> | --permanent]
                                            route this folder's repo, or the folder (until 1d unless told)
@@ -26,19 +50,15 @@ const usage = `kennel — route directories to coding-agent profiles
   kennel route prune                       delete expired routes now
   kennel which [dir]                       the profile and homes a directory gets
   kennel homes <tool>                      each profile's home for one tool, tab-separated
-  kennel link [profile]                    create profile homes and their shared symlinks
-  kennel share plan|apply|undo|prune [share [item]]
-                                           show, create or remove the cross-tool links in [shares]
+  kennel share undo|prune [share [item]]   remove the cross-tool links in [shares], or only orphans
   kennel share add|rm <share> <item>... | --link <path>...
                                            add or remove a share's items or links and their links
-  kennel setup plan|apply                  show or write kennel's hooks in Claude, Codex and pi, and its skill
-  kennel setup list codex|pi               the shared hooks as JSON, wrapped for that tool
-  kennel hook codex|pi -- <command>        run one Claude hook on that tool's payload
+  kennel hook list                         every Claude hook, its tag, and whether it reaches Codex and pi
   kennel context [list]                    each [contexts] entry (Rex, Wheel, ...) and whether this shell is in it
-  kennel context hook                      the SessionStart hook: inject every matching context's text
   kennel context rex-place [block] [--json]
                                            a Rex pane's window, neighbour, side, ratio and label, and the command that recreates it there
-  kennel doctor                            check config, symlinks and this shell's variables
+  kennel doctor [--fix] [--json]           check config, links, shares, kennel's hook files, the vault, routes
+                                           and this shell; --fix first creates what is missing (never deletes)
   kennel compat [--json]                   what kennel does with each syncable element in Claude, Codex and pi
   kennel vault add <path> [--kind statusline|hook]
                                            move a skill folder, snippet or script into the vault, link it back
@@ -55,18 +75,26 @@ const usage = `kennel — route directories to coding-agent profiles
   kennel vault show <item>[@<rev>]         a vault item's files at a commit
   kennel vault commit --session <id> --harness <h> <file>
                                            commit one vault file an agent edited
-  kennel vault hook                        the edit hook: commit the vault file a PostToolUse payload names
   kennel vault sync                        merge with [vault] home and push; conflicts go to .conflicts/<host>/
   kennel vault status [--json]             commits ahead of and behind home, and each conflict copy
   kennel harness show <skills|guidance|permissions|hooks|mcp|statusline> [--scope global|<dir>] [--harness claude|codex|pi] [--json]
                                            what one harness gets globally or in a project
   kennel harness recent [--json]           the directories Claude sessions ran in, newest first
-  kennel mcp                               the harness app as a stdio MCP server
   kennel file log <path> [--json]          the commits that touched a file
   kennel file show <path>[@<rev>]          a file's text now or at a commit
-  kennel env [fish]                        shell commands that set the variables for $PWD
   kennel init zsh|bash|fish                the hook ~/.zshrc, ~/.bashrc or config.fish evaluates
-  kennel help config                       the config file format
+  kennel help [config|all]                 the config file format, or this list
+
+Called by shells, hooks and harnesses, not typed:
+  kennel env [fish]                        shell commands that set the variables for $PWD (the cd hook)
+  kennel hook codex|pi -- <command>        run one Claude hook on that tool's payload
+  kennel hook list codex|pi                the hooks that tool's generated file runs, as JSON (pi's extension reads it)
+  kennel hook context                      the SessionStart hook: inject every matching context's text
+  kennel hook vault                        the edit hook: commit the vault file a PostToolUse payload names
+  kennel mcp                               the harness app as a stdio MCP server
+
+Older names still run: link and setup apply and share apply (doctor --fix), setup plan
+(doctor, hook list), share plan (doctor), setup list (hook list), vault hook, context hook.
 
   when: ` + whenHelp + `
 `
@@ -126,9 +154,12 @@ func run(args []string) int {
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
-		if len(args) > 1 && args[1] == "config" {
+		switch {
+		case len(args) > 1 && args[1] == "config":
 			fmt.Print(configHelp)
-		} else {
+		case len(args) > 1 && args[1] == "all":
+			fmt.Print(usageAll)
+		default:
 			fmt.Print(usage)
 		}
 		return 0
@@ -183,6 +214,7 @@ func run(args []string) int {
 		if len(args) > 1 {
 			only = args[1]
 		}
+		fmt.Fprintln(os.Stderr, "kennel: `kennel link` is now part of `kennel doctor --fix`")
 		return cmdLink(cfg, only)
 	case "share":
 		if len(args) < 2 {
@@ -197,10 +229,49 @@ func run(args []string) int {
 	case "harness":
 		return cmdHarness(cfg, args[1:])
 	case "doctor":
-		return cmdDoctor(cfg)
+		return cmdDoctor(cfg, args[1:])
+	}
+	return unknownCommand(args[0])
+}
+
+// commands are the top-level words run accepts, for typo suggestions.
+var commands = []string{"use", "default", "route", "which", "homes", "doctor", "share", "vault",
+	"context", "harness", "file", "compat", "init", "help", "env", "hook", "mcp", "link", "setup"}
+
+// unknownCommand names the nearest command and runs nothing.
+func unknownCommand(word string) int {
+	best, dist := "", 3
+	for _, c := range commands {
+		if d := editDistance(word, c); d < dist {
+			best, dist = c, d
+		}
+	}
+	if best != "" {
+		failf("unknown command %q; did you mean `kennel %s`? (`kennel help` lists them)", word, best)
+		return 2
 	}
 	fmt.Fprint(os.Stderr, usage)
 	return 2
+}
+
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
 }
 
 // cmdInit prints the hook for one shell. It calls this binary by absolute
@@ -756,10 +827,11 @@ func routeRemove(cfg *Config, p string) int {
 // doctorVault reports how the vault stands without the network, the vault
 // lock or a sweep, and creates no vault: home and ahead/behind, each conflict
 // copy and each link to an item the vault no longer holds, with its fix.
-func doctorVault(cfg *Config, note func(ok bool, format string, a ...any)) {
+func doctorVault(cfg *Config, r *doctorReport) {
+	note := r.note
 	v := vaultAt()
 	if _, err := os.Stat(filepath.Join(v.gitDir, "HEAD")); err != nil {
-		fmt.Printf("      (no vault yet at %s)\n", tilde(v.dir))
+		r.info("no vault yet at %s", tilde(v.dir))
 		return
 	}
 	remote, err := vaultRemote()
@@ -799,18 +871,126 @@ func doctorVault(cfg *Config, note func(ok bool, format string, a ...any)) {
 	doctorVenvs(v, cfg, note)
 }
 
-func cmdDoctor(cfg *Config) int {
-	problems := 0
-	note := func(ok bool, format string, a ...any) {
-		mark := "ok  "
-		if !ok {
-			mark = "FAIL"
-			problems++
-		}
-		fmt.Printf("%s  %s\n", mark, fmt.Sprintf(format, a...))
-	}
+// doctorReport collects doctor's checks by section, printed as text or JSON.
+type doctorReport struct {
+	Problems int             `json:"problems"`
+	Sections []doctorSection `json:"sections"`
+}
 
-	fmt.Printf("Config %s\n", tilde(cfg.Path))
+type doctorSection struct {
+	Name   string        `json:"name"`
+	Checks []doctorCheck `json:"checks"`
+}
+
+// doctorCheck is one line; Info marks a line that is neither a pass nor a
+// failure, such as "no [shares] in the config".
+type doctorCheck struct {
+	OK   bool   `json:"ok"`
+	Info bool   `json:"info,omitempty"`
+	Text string `json:"text"`
+}
+
+func (r *doctorReport) section(name string) {
+	r.Sections = append(r.Sections, doctorSection{Name: name, Checks: []doctorCheck{}})
+}
+
+func (r *doctorReport) note(ok bool, format string, a ...any) {
+	if !ok {
+		r.Problems++
+	}
+	s := &r.Sections[len(r.Sections)-1]
+	s.Checks = append(s.Checks, doctorCheck{OK: ok, Text: fmt.Sprintf(format, a...)})
+}
+
+// info is a line that is neither a pass nor a failure.
+func (r *doctorReport) info(format string, a ...any) {
+	s := &r.Sections[len(r.Sections)-1]
+	s.Checks = append(s.Checks, doctorCheck{OK: true, Info: true, Text: fmt.Sprintf(format, a...)})
+}
+
+const doctorUsage = "usage: kennel doctor [--fix] [--json]"
+
+// cmdDoctor checks the config, links, shares, kennel's hook files, the
+// vault, routes and this shell. --fix first makes every safe create the
+// checks would ask for (profile homes and links, share links, kennel's hook
+// files and skill), never moving or deleting anything, then checks again.
+func cmdDoctor(cfg *Config, args []string) int {
+	fix, asJSON := false, false
+	for _, a := range args {
+		switch a {
+		case "--fix":
+			fix = true
+		case "--json":
+			asJSON = true
+		default:
+			return failf("%q is not a doctor flag; %s", a, doctorUsage)
+		}
+	}
+	if fix {
+		doctorFix(cfg)
+	}
+	r := doctorChecks(cfg)
+	if asJSON {
+		b, _ := json.MarshalIndent(r, "", "  ")
+		fmt.Println(string(b))
+	} else {
+		for _, s := range r.Sections {
+			fmt.Println(s.Name)
+			for _, c := range s.Checks {
+				mark := "ok  "
+				if c.Info {
+					fmt.Printf("      (%s)\n", c.Text)
+					continue
+				}
+				if !c.OK {
+					mark = "FAIL"
+				}
+				fmt.Printf("%s  %s\n", mark, c.Text)
+			}
+		}
+	}
+	if r.Problems > 0 {
+		fmt.Fprintf(os.Stderr, "kennel: %d problem(s)\n", r.Problems)
+		return 1
+	}
+	return 0
+}
+
+// fixing is set while doctor --fix runs its fixers.
+var fixing bool
+
+// confirm is where a write prints its confirmation line: stdout for link,
+// share apply and setup apply, stderr under doctor --fix, whose stdout is
+// the report.
+func confirm() io.Writer {
+	if fixing {
+		return os.Stderr
+	}
+	return os.Stdout
+}
+
+// doctorFix runs every fixer; what one cannot fix shows in the checks after.
+func doctorFix(cfg *Config) {
+	fixing = true
+	defer func() { fixing = false }()
+	linkProfiles(cfg, "")
+	if len(cfg.Shares) > 0 {
+		applyShares(cfg, nil)
+	}
+	if exe, err := selfPath(); err != nil {
+		failf("%v", err)
+	} else if outs, _, err := planSetup(cfg, exe); err != nil {
+		failf("%v", err)
+	} else {
+		writeSetup(cfg, outs)
+	}
+}
+
+func doctorChecks(cfg *Config) *doctorReport {
+	r := &doctorReport{}
+	note := r.note
+
+	r.section("Config " + tilde(cfg.Path))
 	for _, name := range cfg.toolNames() {
 		t := cfg.Tools[name]
 		missing := ""
@@ -820,33 +1000,33 @@ func cmdDoctor(cfg *Config) int {
 		note(missing == "", "%s: variable %s (%s), base %s%s", name, t.Env, t.EnvSource, tilde(t.Base), missing)
 	}
 
-	fmt.Println("Symlinks")
+	r.section("Symlinks")
 	checks := append(checkPairs(profilePairs(cfg, "")), unsharedChecks(cfg, "")...)
 	if len(checks) == 0 {
-		fmt.Println("      (no profile has a home of its own)")
+		r.info("no profile has a home of its own")
 	}
 	for _, c := range checks {
 		note(c.state == linkOK, "%s %s", c.label, c.describe())
 	}
 
-	fmt.Println("Shares")
+	r.section("Shares")
 	shares := checkPairs(sharePairs(cfg))
 	if len(shares) == 0 {
-		fmt.Println("      (no [shares] in the config)")
+		r.info("no [shares] in the config")
 	}
 	rec, err := readRecord()
 	switch {
 	case os.IsNotExist(err):
-		fmt.Printf("      (no share link recorded yet in %s)\n", tilde(recordPath()))
+		r.info("no share link recorded yet in %s", tilde(recordPath()))
 	case err != nil:
-		fmt.Printf("      (the links record cannot be read, so links that left config.toml go unseen: %v)\n", err)
+		r.info("the links record cannot be read, so links that left config.toml go unseen: %v", err)
 	}
 	recorded, _ := recordedOrphans(cfg, rec)
 	for _, c := range append(append(shares, orphanChecks(cfg)...), recorded...) {
 		note(c.state == linkOK, "%s %s", c.label, c.describe())
 	}
 
-	fmt.Println("Setup")
+	r.section("Setup")
 	if exe, err := selfPath(); err != nil {
 		note(false, "%v", err)
 	} else if outs, _, err := planSetup(cfg, exe); err != nil {
@@ -858,16 +1038,16 @@ func cmdDoctor(cfg *Config) int {
 			case o.Problem != "":
 				state = o.Problem
 			case o.changed():
-				state = "is out of date; run `kennel setup apply`"
+				state = "is out of date; run `kennel doctor --fix`"
 			}
 			note(!o.changed() && o.Problem == "", "%s: %s %s", o.Target, tilde(o.Path), state)
 		}
 	}
 
-	fmt.Println("Vault")
-	doctorVault(cfg, note)
+	r.section("Vault")
+	doctorVault(cfg, r)
 
-	fmt.Println("Routes")
+	r.section("Routes")
 	lines, err := readRoutes()
 	if err != nil {
 		note(false, "%v", err)
@@ -886,10 +1066,10 @@ func cmdDoctor(cfg *Config) int {
 		}
 	}
 
-	fmt.Println("This shell")
+	r.section("This shell")
 	dir, _ := os.Getwd()
 	routed := resolve(cfg, lines, dir)
-	before := problems
+	before := r.Problems
 	for _, name := range cfg.toolNames() {
 		env, want := cfg.Tools[name].Env, cfg.Profiles[routed[name]][name]
 		got, set := os.LookupEnv(env)
@@ -904,15 +1084,10 @@ func cmdDoctor(cfg *Config) int {
 			note(got == want, "%s: %s; the route for %s wants %s", name, shown, tilde(dir), tilde(want))
 		}
 	}
-	if problems > before {
-		fmt.Printf("      (a wrong variable here usually means %s)\n", initHint(os.Getenv("SHELL")))
+	if r.Problems > before {
+		r.info("a wrong variable here usually means %s", initHint(os.Getenv("SHELL")))
 	}
-
-	if problems > 0 {
-		fmt.Fprintf(os.Stderr, "kennel: %d problem(s)\n", problems)
-		return 1
-	}
-	return 0
+	return r
 }
 
 // initHint names the rc file and hook line for the login shell in $SHELL.

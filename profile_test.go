@@ -82,7 +82,7 @@ func TestProfileUnsharedLinkReported(t *testing.T) {
 	if got, _ := os.Readlink(b); got != filepath.Join(h, "cbase", "b") {
 		t.Fatalf("link touched the unshared link: %q", got)
 	}
-	out, code = quiet(t, func() int { return cmdDoctor(cfg) })
+	out, code = quiet(t, func() int { return cmdDoctor(cfg, nil) })
 	if code != 1 || !strings.Contains(out, "FAIL  work/codex "+want) {
 		t.Fatalf("doctor exited %d:\n%s", code, out)
 	}

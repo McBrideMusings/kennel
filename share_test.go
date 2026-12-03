@@ -105,7 +105,7 @@ func TestOrphanReportedByPlanAndDoctor(t *testing.T) {
 			t.Errorf("plan calls %s an orphan:\n%s", name, out)
 		}
 	}
-	doc, code := quiet(t, func() int { return cmdDoctor(cfg) })
+	doc, code := quiet(t, func() int { return cmdDoctor(cfg, nil) })
 	if code != 1 || !strings.Contains(doc, "FAIL  share s orphan    ~/dst/gone") {
 		t.Fatalf("doctor exit %d, want 1 with a FAIL orphan line:\n%s", code, doc)
 	}
@@ -611,7 +611,7 @@ func TestStarDanglingAndExcludedAreOrphans(t *testing.T) {
 	os.RemoveAll(filepath.Join(src, "b"))
 	os.Symlink(filepath.Join(src, "skip"), filepath.Join(dst, "skip"))
 
-	doc, code := quiet(t, func() int { return cmdDoctor(cfg) })
+	doc, code := quiet(t, func() int { return cmdDoctor(cfg, nil) })
 	for _, d := range []string{"b", "skip"} {
 		if !strings.Contains(doc, "FAIL  share s orphan    ~/dst/"+d) {
 			t.Errorf("doctor does not flag dst/%s:\n%s", d, doc)

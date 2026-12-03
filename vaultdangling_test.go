@@ -15,7 +15,7 @@ func doctorOut(t *testing.T) (string, int) {
 		t.Fatal(err)
 	}
 	return quiet(t, func() int {
-		_, code := capture(t, &os.Stderr, func() int { return cmdDoctor(cfg) })
+		_, code := capture(t, &os.Stderr, func() int { return cmdDoctor(cfg, nil) })
 		return code
 	})
 }

@@ -34,9 +34,49 @@ func failClosed(target, format string, a ...any) int {
 	return 1
 }
 
+// hookUsage lists `kennel hook list`, the table of Claude's hooks and where
+// each goes, and the commands generated hook files and settings.json call.
+const hookUsage = "usage: kennel hook list [codex|pi] | kennel hook codex|pi -- <command…> | kennel hook context | kennel hook vault"
+
 func cmdHook(args []string) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "context":
+			if len(args) != 1 {
+				return failf(hookUsage)
+			}
+			return contextHook()
+		case "vault":
+			return vaultHook(args[1:])
+		case "list":
+			if len(args) > 2 || (len(args) == 2 && args[1] != "codex" && args[1] != "pi") {
+				return failf(hookUsage)
+			}
+			cfg, err := loadConfig()
+			if err != nil {
+				return failf("%v", err)
+			}
+			if len(args) == 2 {
+				return hookList(cfg, args[1])
+			}
+			// The table of every Claude hook, its tag and where it goes.
+			exe, err := selfPath()
+			if err != nil {
+				return failf("%v", err)
+			}
+			_, handlers, err := planSetup(cfg, exe)
+			if err != nil {
+				return failf("%v", err)
+			}
+			if printHookTable(cfg, handlers) > 0 {
+				fmt.Fprintln(os.Stderr, "kennel: a problem above; scripts with one stay claude-only")
+				return 1
+			}
+			return 0
+		}
+	}
 	if len(args) < 3 || (args[0] != "codex" && args[0] != "pi") || args[1] != "--" {
-		return failClosed("codex", "usage: kennel hook codex|pi -- <command…>")
+		return failClosed("codex", hookUsage)
 	}
 	target, argv := args[0], args[2:]
 	in, err := io.ReadAll(os.Stdin)

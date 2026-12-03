@@ -22,7 +22,7 @@ const (
 	linkUnshared            // a profile home's link to a base item the profile does not share
 )
 
-const shareUsage = `usage: kennel share plan|apply|undo|prune [share [item]]
+const shareUsage = `usage: kennel share undo|prune [share [item]]
        kennel share add|rm <share> <item>...
        kennel share add|rm <share> --link <path>...`
 
@@ -268,18 +268,18 @@ func createLinks(checks []linkCheck, kind string) (bad int, err error) {
 					return bad, fmt.Errorf("create %s: %v", dir, err)
 				}
 				logf("%s: created directory %s", kind, dir)
-				fmt.Printf("created   %s\n", tilde(dir))
+				fmt.Fprintf(confirm(), "created   %s\n", tilde(dir))
 			}
 			if err := os.Symlink(c.target, c.path); err != nil {
 				return bad, fmt.Errorf("link %s: %v", c.path, err)
 			}
 			logf("%s: %s -> %s", kind, c.path, c.target)
-			fmt.Printf("linked    %s → %s\n", tilde(c.path), tilde(c.target))
+			fmt.Fprintf(confirm(), "linked    %s → %s\n", tilde(c.path), tilde(c.target))
 			continue
 		}
 		if c.state != linkOK {
 			bad++
-			fmt.Println(c.describe())
+			fmt.Fprintln(confirm(), c.describe())
 		}
 	}
 	return bad, nil
@@ -295,6 +295,11 @@ func cmdLink(cfg *Config, only string) int {
 			return failf("no [profiles.%s] in %s", only, cfg.Path)
 		}
 	}
+	return linkProfiles(cfg, only)
+}
+
+// linkProfiles is link's work, which doctor --fix runs for every profile.
+func linkProfiles(cfg *Config, only string) int {
 	for _, prof := range cfg.profileNames() {
 		if only != "" && prof != only {
 			continue
@@ -309,7 +314,7 @@ func cmdLink(cfg *Config, only string) int {
 					return failf("create %s: %v", h, err)
 				}
 				logf("link: created home %s for %s/%s", h, prof, tool)
-				fmt.Printf("created   %s\n", tilde(h))
+				fmt.Fprintf(confirm(), "created   %s\n", tilde(h))
 			}
 		}
 	}
@@ -376,6 +381,12 @@ func cmdShare(cfg *Config, action string, args []string) int {
 	if action != "plan" && action != "apply" && action != "undo" && action != "prune" || len(args) > 2 {
 		return failf(shareUsage)
 	}
+	switch action {
+	case "plan":
+		fmt.Fprintln(os.Stderr, "kennel: `kennel share plan` is now part of `kennel doctor`")
+	case "apply":
+		fmt.Fprintln(os.Stderr, "kennel: `kennel share apply` is now part of `kennel doctor --fix`")
+	}
 	rec, _ := readRecord()
 	if len(cfg.Shares) == 0 && len(args) == 0 && len(rec) == 0 {
 		fmt.Println("nothing to do: no [shares] in the config")
@@ -395,19 +406,7 @@ func cmdShare(cfg *Config, action string, args []string) int {
 			fmt.Println(c.describe())
 		}
 	case "apply":
-		bad, err := createLinks(checks, "share")
-		var made []pair
-		for _, c := range checks {
-			made = append(made, c.pair)
-		}
-		recordLinks(checkPairs(made))
-		if err != nil {
-			return failf("%v", err)
-		}
-		if bad > 0 {
-			fmt.Fprintf(os.Stderr, "kennel: %d share link(s) need a hand fix; nothing was moved or deleted\n", bad)
-			return 1
-		}
+		return applyShares(cfg, checks)
 	case "undo":
 		var ours []linkCheck
 		for _, c := range checks {
@@ -428,6 +427,28 @@ func cmdShare(cfg *Config, action string, args []string) int {
 		if scope.name == "" {
 			forgetLinks(stale)
 		}
+	}
+	return 0
+}
+
+// applyShares creates each missing share link in checks, every share's when
+// checks is nil, and records each one in place in the links record.
+func applyShares(cfg *Config, checks []linkCheck) int {
+	if checks == nil {
+		checks = checkPairs(sharePairs(cfg))
+	}
+	bad, err := createLinks(checks, "share")
+	var made []pair
+	for _, c := range checks {
+		made = append(made, c.pair)
+	}
+	recordLinks(checkPairs(made))
+	if err != nil {
+		return failf("%v", err)
+	}
+	if bad > 0 {
+		fmt.Fprintf(os.Stderr, "kennel: %d share link(s) need a hand fix; nothing was moved or deleted\n", bad)
+		return 1
 	}
 	return 0
 }

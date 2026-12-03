@@ -57,22 +57,22 @@ cp "$H/.claude/settings.json" "$S/.claude/"; ln -s "$H/.claude/hooks" "$S/.claud
 cp "$H/.codex/hooks.json" "$S/.codex/"; cp "$H/.pi/agent/extensions/loop-guard.ts" "$S/.pi/agent/extensions/"
 printf '[tools.claude]\nbase="~/.claude"\nshared=[]\n[tools.codex]\nbase="~/.codex"\nshared=[]\n[contexts.rex]\ntext=""\n' > "$S/.cfg/config.toml"
 before=$(cd "$S" && find .codex .pi -type f -not -path '*/skills/kennel/*' -exec shasum {} +)
-HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" setup apply
+HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" doctor --fix >/dev/null 2>&1
 after=$(cd "$S" && find .codex .pi -type f -not -path '*/skills/kennel/*' -exec shasum {} +)
 [ "$before" = "$after" ] && pass "opt-in off, no context text: .codex hooks and .pi extensions byte-identical" || fail "opt-in off changed files"
 for d in .claude/skills .codex/skills .pi/agent/skills; do
   cmp -s "$S/$d/kennel/SKILL.md" "$(dirname "$0")/../../../../skill/SKILL.md" && pass "kennel skill written to $d" || fail "kennel skill missing in $d"
 done
-n=$(jq '[.hooks.PostToolUse[]? | select(.matcher=="Edit|Write|MultiEdit") | .hooks[] | select(.command|endswith(" vault hook"))] | length' "$S/.claude/settings.json")
+n=$(jq '[.hooks.PostToolUse[]? | select(.matcher=="Edit|Write|MultiEdit") | .hooks[] | select(.command|endswith(" hook vault"))] | length' "$S/.claude/settings.json")
 [ "$n" = 1 ] && pass "settings.json carries kennel's edit hook once" || fail "kennel edit hook count $n"
 o1=$(jq -c 'del(.hooks)' "$H/.claude/settings.json"); o2=$(jq -c 'del(.hooks)' "$S/.claude/settings.json")
 [ "$o1" = "$o2" ] && pass "every other settings.json key unchanged" || fail "setup changed other settings keys"
 printf '[hooks]\ncodex=true\npi=true\n' >> "$S/.cfg/config.toml"
-HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" setup apply
+HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" doctor --fix >/dev/null 2>&1
 s1=$(shasum "$S/.codex/hooks.json")
-HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" setup apply
+HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" doctor --fix >/dev/null 2>&1
 s2=$(shasum "$S/.codex/hooks.json")
-[ "$s1" = "$s2" ] && pass "second apply byte-identical" || fail "second apply changed"
+[ "$s1" = "$s2" ] && pass "second fix byte-identical" || fail "second fix changed"
 for f in 'herdr-agent-state.sh session' 'github-owner.py'; do
   a=$(jq -c --arg f "$f" '[.hooks[][] | .hooks[] | select(.command|contains($f))]' "$H/.codex/hooks.json")
   b=$(jq -c --arg f "$f" '[.hooks[][] | .hooks[] | select(.command|contains($f))]' "$S/.codex/hooks.json")
@@ -89,7 +89,7 @@ echo "== 8. the generated pi extension, loaded with pi's own jiti, against the r
 NM=$H/.pi/agent/install/current-version; NM=$H/.pi/agent/install/releases/$(cat "$NM")/node_modules
 S=$(mktemp -d); mkdir -p "$S/.claude" "$S/.cfg"; cp "$H/.claude/settings.json" "$S/.claude/"; ln -s "$H/.claude/hooks" "$S/.claude/hooks"
 printf '[tools.claude]\nbase="~/.claude"\nshared=[]\n[hooks]\npi=true\n' > "$S/.cfg/config.toml"
-HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" setup apply >/dev/null
+HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" doctor --fix >/dev/null 2>&1
 out=$(PI_NM=$NM node "$(dirname "$0")/pi-harness.mjs" "$S/.pi/agent/extensions/kennel-hooks.ts" 2>&1); echo "$out"
 echo "$out" | grep -q '^brace refspec -> {"block":true' && echo "$out" | grep -q '^ls -> undefined' && pass "pi extension blocks a guarded call and passes ls" || fail "pi extension"
 out=$(KENNEL_CONFIG_DIR=/nonexistent PI_NM=$NM node "$(dirname "$0")/pi-harness.mjs" "$S/.pi/agent/extensions/kennel-hooks.ts" 2>&1)
@@ -101,7 +101,7 @@ S=$(mktemp -d); mkdir -p "$S/.claude/hooks" "$S/.cfg" "$S/work"
 printf '#!/bin/sh\n# kennel-hook: portable\ncat >> "%s/payloads.jsonl"; echo >> "%s/payloads.jsonl"\n' "$S" "$S" > "$S/.claude/hooks/capture.sh"
 jq -n --arg c "sh $S/.claude/hooks/capture.sh" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[{type:"command",command:$c}]}],PostToolUse:[{matcher:"Bash",hooks:[{type:"command",command:$c}]}]}}' > "$S/.claude/settings.json"
 printf '[tools.claude]\nbase="%s/.claude"\nshared=[]\n[hooks]\npi=true\n' "$S" > "$S/.cfg/config.toml"
-HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" setup apply >/dev/null
+HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" doctor --fix >/dev/null 2>&1
 HOME=$S KENNEL_CONFIG_DIR=$S/.cfg PI_CWD=$S/work PI_NM=$NM node "$(dirname "$0")/pi-harness.mjs" "$S/.pi/agent/extensions/kennel-hooks.ts" >/dev/null 2>&1
 ids=$(jq -rs 'map("\(.hook_event_name) \(.session_id)") | join(", ")' "$S/payloads.jsonl" 2>&1); echo "payloads: $ids"
 [ "$ids" = "PreToolUse 019a-pi-harness, PreToolUse 019a-pi-harness, PreToolUse 019a-pi-harness, PostToolUse 019a-pi-harness" ] && pass "every pi payload carries the session id" || fail "pi payload session id"

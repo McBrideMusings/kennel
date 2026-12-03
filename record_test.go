@@ -48,7 +48,7 @@ func TestApplyRecordsLinks(t *testing.T) {
 func TestRecordedOrphanDoctorAndPrune(t *testing.T) {
 	h, source, cfg := recordSandbox(t)
 	a := filepath.Join(h, "a", "AGENTS.md")
-	out, code := quiet(t, func() int { return cmdDoctor(cfg) })
+	out, code := quiet(t, func() int { return cmdDoctor(cfg, nil) })
 	if code != 1 || !strings.Contains(out, "FAIL  recorded orphan    ~/a/AGENTS.md → ~/src/AGENTS.md (no share lists it any more; `kennel share prune` removes it)") {
 		t.Fatalf("doctor exited %d:\n%s", code, out)
 	}
@@ -76,7 +76,7 @@ func TestRecordedRepointedLinkLeftAlone(t *testing.T) {
 	a := filepath.Join(h, "a", "AGENTS.md")
 	os.Remove(a)
 	os.Symlink("/elsewhere", a)
-	out, code := quiet(t, func() int { return cmdDoctor(cfg) })
+	out, code := quiet(t, func() int { return cmdDoctor(cfg, nil) })
 	if strings.Contains(out, "~/a/AGENTS.md") {
 		t.Fatalf("doctor (exit %d) reported a re-pointed link:\n%s", code, out)
 	}
@@ -153,7 +153,7 @@ func TestRecordMissingOrUnreadable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, _ := quiet(t, func() int { return cmdDoctor(cfg) })
+	out, _ := quiet(t, func() int { return cmdDoctor(cfg, nil) })
 	if !strings.Contains(out, "      (no share link recorded yet in ~/.local/state/kennel/links)") {
 		t.Fatalf("doctor without a record:\n%s", out)
 	}

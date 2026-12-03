@@ -51,14 +51,14 @@ codex  = { home = "~/.codex-work", shared = ["skills"] }
 - `base` and `shared` are required for every tool. `env` is required only for a tool
   kennel has no built-in variable for.
 - A tool left out of a profile gets its variable unset, so it runs on its default home.
-- `shared` names items inside `base`. `kennel link` creates each profile home and
+- `shared` names items inside `base`. `kennel doctor --fix` creates each profile home and
   symlinks every shared item in it back to the base, so skills, instructions and settings
   are edited once. Everything not shared stays per profile: the login and the account's
   own state.
 - A profile's tool is a home path, which links the tool's `shared` items, or a table with
   `home` and its own `shared`, which replaces the tool's list for that home: above,
   `~/.codex-work` links only `skills` and keeps its own `AGENTS.md`. When an item leaves the
-  list a home uses, `kennel link` and `kennel doctor` report its link to the base as
+  list a home uses, `kennel doctor` reports its link to the base as
   unshared and exit 1; kennel never removes it, so delete it by hand to give the profile
   its own copy.
 
@@ -82,19 +82,19 @@ A share has `source` and either `links` or `into` and `items`, never both. Each 
 name with no `/`.
 
 `items = "*"` links every entry in `source` but dotfiles, read each time a command runs, so
-a skill added to `source` is linked by the next `share apply` with no config edit.
+a skill added to `source` is linked by the next `kennel doctor --fix` with no config edit.
 `exclude = ["grill-me"]` beside it leaves those entries out; `exclude` without `"*"` is an
 error. A `"*"` share claims every name in its `into`, so another share may link a name there
 only when the `"*"` share excludes it, and two `"*"` shares never share an `into`. When
-`source` is missing or not a folder, `plan` and `doctor` report it once and nothing in `into`
+`source` is missing or not a folder, `doctor` reports it once and nothing in `into`
 counts as an orphan. One link path belongs to one share: `kennel` refuses a config where two
 shares link the same path, one share lists a path twice, or a share links a path inside
 another link (a file link under a folder share's item, or under another file share's link).
 
 | Command | Does |
 | --- | --- |
-| `kennel share plan` | prints every share link as ok, missing, wrong, blocked, no source or orphan; changes nothing |
-| `kennel share apply` | creates each missing link and any parent directory; exits 1 if a link needs a hand fix |
+| `kennel doctor` | prints every share link as ok, missing, wrong, blocked, no source or orphan; changes nothing |
+| `kennel doctor --fix` | creates each missing link and any parent directory; a link that needs a hand fix stays a FAIL |
 | `kennel share undo` | removes only symlinks that point at a configured share's source, orphans included |
 | `kennel share prune` | removes orphans only |
 
@@ -130,21 +130,35 @@ lists belongs to no share, so only the unscoped `kennel share prune` and `kennel
 remove it. A recorded path that is gone or now points elsewhere is left alone, and `prune`
 drops its line.
 
-Like `link`, `share apply` never moves or deletes a file: a real file or directory where a
+`doctor --fix` never moves or deletes a file: a real file or directory where a
 link goes is reported as blocked and left alone. Profile homes need nothing extra, since
 `~/.codex-work/AGENTS.md` links to `~/.codex/AGENTS.md`, which follows the share.
 
-## Setup
+## Doctor
 
-`kennel setup apply` writes kennel's own wiring, and `kennel setup plan` shows what it would
-change. Run it on every machine; a second run with nothing new rewrites nothing.
+`kennel doctor` checks this machine against the config and changes nothing: the config, each
+profile home's shared links, each share link, the files kennel writes into each harness (its
+setup), the vault, the routes and this shell's variables. It exits 1 on any problem and names
+the fix; `--json` prints the same report for scripts.
+
+`kennel doctor --fix` first makes every safe create the checks ask for: each profile home and
+its shared links, each share link (recorded in the links record), and each setup file below,
+written only when its bytes change. It never moves or deletes anything; what it cannot fix
+stays a `FAIL` in the report it prints after. Its writes go to stderr and the report to
+stdout. Run it on every machine after installing or upgrading kennel or editing the config.
+
+The older `kennel link`, `kennel setup plan|apply` and `kennel share plan|apply` still run
+and print the command that replaces them.
+
+The setup files:
 
 - **Claude's hooks.** In `<claude base>/settings.json`, a `PostToolUse` group on
-  `Edit|Write|MultiEdit` runs `kennel vault hook`, and, when `[vault] home` is set, a
+  `Edit|Write|MultiEdit` runs `kennel hook vault`, and, when `[vault] home` is set, a
   `SessionStart` group runs `kennel vault sync`, and, when a context has text (see
-  [Contexts](#contexts)), `kennel context hook`. Setup owns every handler whose command runs
-  `kennel vault hook`, `kennel vault sync` or `kennel context hook`, under any path to the
-  binary, and replaces them with its own; every other key, event and group keeps its place.
+  [Contexts](#contexts)), `kennel hook context`. kennel owns every handler whose command runs
+  `kennel hook vault`, `kennel vault sync` or `kennel hook context` (or the older `vault
+  hook` and `context hook`), under any path to the binary, and replaces them with its own;
+  every other key, event and group keeps its place.
 - **Codex's and pi's hooks**, as the `[hooks]` table below opts in. kennel's own handlers
   go to both: the edit hook as an adapter, the sync and the context hook as portable. The
   context hook goes to both even with `[hooks]` off, alone, whenever a context has text:
@@ -157,7 +171,8 @@ change. Run it on every machine; a second run with nothing new rewrites nothing.
 `kennel doctor`'s Setup section reports each of these files as current or out of date.
 
 An optional `[hooks]` table runs Claude Code's hook scripts under Codex and pi too. With
-neither key set, setup writes no Codex or pi hook file.
+neither key set, the Codex and pi hook files carry only the context hook, and none is written
+when no context has text.
 
 ```toml
 [hooks]
@@ -168,8 +183,8 @@ pi    = true    # <pi base>/extensions/kennel-hooks.ts
 Without a `[tools.pi]` block the pi extension goes in `$PI_CODING_AGENT_DIR` when the shell
 sets it, else `~/.pi/agent`. A profile home sees the generated file only when the base entry
 holding it, `hooks.json` for Codex or `extensions` for pi, is in the shared list that home
-uses;
-`setup plan` and `setup apply` name each profile home that misses it and exit 1.
+uses; `doctor --fix` names each profile home that misses it, and exits 1 for a file `[hooks]`
+opts into (a home that misses only the context hook is a warning).
 
 A script in `<claude base>/hooks/` leaves Claude only when one of its first 20 lines is a
 tag; a script with none is claude-only:
@@ -181,16 +196,17 @@ tag; a script with none is claude-only:
 
 | Command | Does |
 | --- | --- |
-| `kennel setup plan` | prints every wired Claude hook, its tag and where it goes, and whether each file setup owns would change |
-| `kennel setup apply` | writes each file setup owns, only when its bytes change |
-| `kennel setup list codex\|pi` | the shared hooks as JSON; the pi extension reads this when pi starts |
+| `kennel hook list` | every Claude hook kennel reads, its tag, and whether it reaches Codex and pi |
+| `kennel hook list codex\|pi` | that tool's hooks as JSON; the pi extension reads this when pi starts |
 | `kennel hook codex\|pi -- <cmd>` | runs one hook on that tool's payload; every generated entry calls it |
 
-In Codex's `hooks.json`, apply replaces only handlers whose command points into Claude's
+Every `kennel hook` command but `hook list` is called by a hook file, never typed.
+
+In Codex's `hooks.json`, `doctor --fix` replaces only handlers whose command points into Claude's
 hooks directory or runs kennel's own vault commands; every other tool's group stays where it was, and generated groups follow
 in `settings.json` order. Codex skips a new or changed entry until it is trusted in `/hooks`,
-and keys trust by file, event, group index and handler index, so the first apply asks for
-trust once and an unchanged apply rewrites nothing.
+and keys trust by file, event, group index and handler index, so the first fix asks for
+trust once and an unchanged one rewrites nothing.
 
 `kennel hook` sets `CLAUDE_PROJECT_DIR` to the payload's `cwd`, `CLAUDE_HOME` to the Claude
 home kennel routes that directory to, `KENNEL_HARNESS` to `codex` or `pi` and `KENNEL_BIN` to
@@ -224,7 +240,7 @@ and how to record and restore its place when it must be closed. `wheel` matches 
 runs through `/bin/sh -c` with stdin closed and output discarded; every detection runs at
 once, and one still running after 2 seconds is killed and counts as no match.
 
-`kennel context hook` is the `SessionStart` hook setup writes: it prints Claude's
+`kennel hook context` is the `SessionStart` hook `doctor --fix` writes: it prints Claude's
 `hookSpecificOutput.additionalContext` JSON when anything matches and nothing otherwise, and
 always exits 0, sending a broken config or a slow detection to stderr. Codex reads the same
 JSON from its `SessionStart` hook. pi has no event that adds context at session start: its
@@ -234,7 +250,6 @@ prompt section in `before_agent_start`, so the model has it from the first turn.
 | Command | Does |
 | --- | --- |
 | `kennel context` | each context, whether this shell is inside it, where its text comes from, and its detect |
-| `kennel context hook` | the hook: the matching texts as Claude's SessionStart JSON |
 | `kennel context rex-place [block] [--json]` | a Rex pane's session, window, neighbour, side, ratio and label, and the `rex run` command that recreates it there; with no block, `$REX_BLOCK` |
 
 ## Vault
@@ -286,7 +301,7 @@ drops it. `vault status` and `kennel doctor` keep listing the link until one of 
 | `kennel vault log <item>` | the item's commits: short sha, time, message |
 | `kennel vault show <item>[@<rev>]` | the item at a commit: a file's text, or each file of a skill under a `==> path <==` header |
 | `kennel vault commit --session <id> --harness <h> <file>` | commits one file an agent edited, naming the harness and session |
-| `kennel vault hook` | the edit hook: reads a PostToolUse payload on stdin and runs `vault commit` on its `tool_input.file_path` when that resolves inside the vault, naming the payload's `session_id` and the harness; any other file returns at once, and no vault is created |
+| `kennel hook vault` | the edit hook: reads a PostToolUse payload on stdin and runs `vault commit` on its `tool_input.file_path` when that resolves inside the vault, naming the payload's `session_id` and the harness; any other file returns at once, and no vault is created |
 
 An item is a path inside the vault (`skills/recomp`, `skills/recomp/SKILL.md`) or a bare
 name (`recomp`). Every vault command first commits any change made outside kennel as one
@@ -309,7 +324,7 @@ not retried in the background until `requirements.txt` changes. kennel deletes a
 only the venvs it built, which carry a `.kennel-requirements` stamp, and leaves any other
 folder at that path alone; `vault ls` and `kennel doctor` show each venv's state.
 
-The edit hook is `kennel vault hook`, which `kennel setup apply` wires into Claude, Codex
+The edit hook is `kennel hook vault`, which `kennel doctor --fix` wires into Claude, Codex
 (matching `apply_patch` too, one call per file) and pi. `kennel hook` sets `KENNEL_HARNESS`
 to `codex` or `pi`, which the commit message names beside the session id; under Claude it
 is `claude`.
@@ -428,7 +443,7 @@ works, so no config changes it. A command asked to do what a cell does not allow
 | `kennel which [dir]` | the profile a directory gets (each tool's, when they differ) and each tool's home |
 | `kennel default` | each tool's profile for folders with no route of their own, and when it ends |
 | `kennel homes <tool>` | each profile's home for one tool, tab-separated, for scripts |
-| `kennel doctor` | config, every shared symlink, every share link, whether opted-in hook files are current, the vault (home and commits ahead and behind, each conflict copy and each link to a removed item, with its fix; read without the network or a sync), ignored routes, and whether this shell's variables match the route for `$PWD`; exits 1 on any problem |
+| `kennel doctor [--fix] [--json]` | config, every shared symlink, every share link, whether kennel's hook files are current, the vault (home and commits ahead and behind, each conflict copy and each link to a removed item, with its fix; read without the network or a sync), ignored routes, and whether this shell's variables match the route for `$PWD`; exits 1 on any problem |
 
 Every change kennel makes on disk (route edits, expiry drops, homes and links it
 creates) is logged with a timestamp to `~/.local/state/kennel/kennel.log`. The share links

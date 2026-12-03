@@ -22,7 +22,7 @@ var kennelSkill []byte
 // else's, and setup never overwrites it.
 const skillMarker = "<!-- written by kennel setup apply, which replaces this file -->"
 
-const setupUsage = "usage: kennel setup plan|apply | kennel setup list codex|pi"
+const setupUsage = "usage: kennel setup plan|apply (now kennel doctor [--fix])"
 
 // kennelHookTimeout is the seconds Claude gives kennel's own hooks; a sync
 // against an unreachable home gives up on its own well inside it.
@@ -60,13 +60,13 @@ func kennelClaudeHooks(exe string, sync, contexts bool) map[string]kennelHookGro
 	run := func(args string, timeout int) codexHandler {
 		return codexHandler{Type: "command", Command: shellQuote(exe) + " " + args, Timeout: timeout}
 	}
-	out := map[string]kennelHookGroup{"PostToolUse": {Matcher: "Edit|Write|MultiEdit", Hooks: []codexHandler{run("vault hook", kennelHookTimeout)}}}
+	out := map[string]kennelHookGroup{"PostToolUse": {Matcher: "Edit|Write|MultiEdit", Hooks: []codexHandler{run("hook vault", kennelHookTimeout)}}}
 	var start []codexHandler
 	if sync {
 		start = append(start, run("vault sync", kennelHookTimeout))
 	}
 	if contexts {
-		start = append(start, run("context hook", contextHookTimeout))
+		start = append(start, run("hook context", contextHookTimeout))
 	}
 	if len(start) > 0 {
 		out["SessionStart"] = kennelHookGroup{Hooks: start}
@@ -314,26 +314,13 @@ func cmdSetup(cfg *Config, args []string) int {
 		if len(args) != 2 || (args[1] != "codex" && args[1] != "pi") {
 			return failf(setupUsage)
 		}
-		handlers, err := readClaudeHooks(cfg)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return failf("%v", err)
-		}
-		type item struct {
-			Event   string `json:"event"`
-			Matcher string `json:"matcher"`
-			Command string `json:"command"`
-			Script  string `json:"script"`
-			Tag     string `json:"tag"`
-		}
-		items := []item{}
-		for _, h := range handlers {
-			if h.sharedIn(cfg, args[1]) {
-				items = append(items, item{h.Event, h.Matcher, h.wrapped(exe, args[1]), h.Script, h.Tag})
-			}
-		}
-		b, _ := json.MarshalIndent(items, "", "  ")
-		fmt.Println(string(b))
-		return 0
+		return hookList(cfg, args[1])
+	}
+	switch args[0] {
+	case "plan":
+		fmt.Fprintln(os.Stderr, "kennel: `kennel setup plan` is now `kennel doctor` (the files) and `kennel hook list` (which hook goes where)")
+	case "apply":
+		fmt.Fprintln(os.Stderr, "kennel: `kennel setup apply` is now part of `kennel doctor --fix`")
 	}
 	outs, handlers, err := planSetup(cfg, exe)
 	if err != nil {
@@ -342,6 +329,12 @@ func cmdSetup(cfg *Config, args []string) int {
 	if args[0] == "plan" {
 		return setupPlan(cfg, outs, handlers)
 	}
+	return writeSetup(cfg, outs)
+}
+
+// writeSetup writes each file setup owns whose bytes change; doctor --fix
+// runs it too.
+func writeSetup(cfg *Config, outs []setupOutput) int {
 	problems := 0
 	for _, o := range outs {
 		switch {
@@ -350,16 +343,18 @@ func cmdSetup(cfg *Config, args []string) int {
 			problems++
 			continue
 		case !o.changed():
-			fmt.Printf("unchanged %-12s %s\n", o.Target, tilde(o.Path))
+			if !fixing { // doctor --fix reports only what it wrote
+				fmt.Printf("unchanged %-12s %s\n", o.Target, tilde(o.Path))
+			}
 			continue
 		}
 		if err := writeAtomic(o.Path, o.Want); err != nil {
 			return failf("write %s: %v", o.Path, err)
 		}
 		logf("setup: wrote %s for %s (%d bytes)", o.Path, o.Target, len(o.Want))
-		fmt.Printf("wrote     %-12s %s\n", o.Target, tilde(o.Path))
+		fmt.Fprintf(confirm(), "wrote     %-12s %s\n", o.Target, tilde(o.Path))
 		if o.Target == "codex hooks" {
-			fmt.Println("          new or changed entries run once trusted in Codex's /hooks")
+			fmt.Fprintln(confirm(), "          new or changed entries run once trusted in Codex's /hooks")
 		}
 	}
 	if code := reportUnshared(cfg); code != 0 || problems > 0 {
@@ -368,10 +363,41 @@ func cmdSetup(cfg *Config, args []string) int {
 	return 0
 }
 
-func setupPlan(cfg *Config, outs []setupOutput, handlers []hookHandler) int {
+// hookList prints the hooks target's generated file runs, as JSON; the pi
+// extension reads it when pi starts.
+func hookList(cfg *Config, target string) int {
+	exe, err := selfPath()
+	if err != nil {
+		return failf("%v", err)
+	}
+	handlers, err := readClaudeHooks(cfg)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return failf("%v", err)
+	}
+	type item struct {
+		Event   string `json:"event"`
+		Matcher string `json:"matcher"`
+		Command string `json:"command"`
+		Script  string `json:"script"`
+		Tag     string `json:"tag"`
+	}
+	items := []item{}
+	for _, h := range handlers {
+		if h.sharedIn(cfg, target) {
+			items = append(items, item{h.Event, h.Matcher, h.wrapped(exe, target), h.Script, h.Tag})
+		}
+	}
+	b, _ := json.MarshalIndent(items, "", "  ")
+	fmt.Println(string(b))
+	return 0
+}
+
+// printHookTable prints every Claude hook kennel reads, its tag and the
+// tools it goes to, and returns how many carry a problem.
+func printHookTable(cfg *Config, handlers []hookHandler) int {
+	problems := 0
 	fmt.Printf("Opt-in ([hooks] in %s): codex=%v pi=%v; contexts inject text: %v\n", tilde(cfg.Path), cfg.Hooks.Codex, cfg.Hooks.Pi, cfg.hasContextText())
 	fmt.Printf("Claude hooks (%s)\n", tilde(claudeSettingsPath(cfg)))
-	problems := 0
 	for _, h := range handlers {
 		name := filepath.Base(h.Script)
 		if h.Script == "" {
@@ -401,6 +427,11 @@ func setupPlan(cfg *Config, outs []setupOutput, handlers []hookHandler) int {
 		}
 		fmt.Println(line)
 	}
+	return problems
+}
+
+func setupPlan(cfg *Config, outs []setupOutput, handlers []hookHandler) int {
+	problems := printHookTable(cfg, handlers)
 	fmt.Println("Files")
 	for _, o := range outs {
 		state := "unchanged"

@@ -89,7 +89,7 @@ func TestVaultCommitHookIsShared(t *testing.T) {
 	out, _ := quiet(t, func() int { return cmdSetup(cfg, []string{"plan"}) })
 	var line string
 	for _, l := range strings.Split(out, "\n") {
-		if strings.Contains(l, "kennel vault hook") {
+		if strings.Contains(l, "kennel hook vault") {
 			line = l
 		}
 	}
@@ -106,7 +106,7 @@ func TestVaultCommitHookIsShared(t *testing.T) {
 			codexJSON = string(o.Want)
 		}
 	}
-	if !strings.Contains(codexJSON, `"Edit|Write|MultiEdit|apply_patch"`) || !strings.Contains(codexJSON, `' vault hook'"`) {
+	if !strings.Contains(codexJSON, `"Edit|Write|MultiEdit|apply_patch"`) || !strings.Contains(codexJSON, `' hook vault'"`) {
 		t.Fatalf("hooks.json lacks kennel's edit hook with the apply_patch matcher:\n%s", codexJSON)
 	}
 }

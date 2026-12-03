@@ -192,10 +192,11 @@ func contextInjection(cfg *Config, ds []detection) (string, []string) {
 	return strings.Join(parts, "\n\n"), problems
 }
 
-const contextUsage = "usage: kennel context [list] | kennel context hook | kennel context rex-place [BLOCK] [--json]"
+const contextUsage = "usage: kennel context [list] | kennel context rex-place [BLOCK] [--json]"
 
 // cmdContext is `kennel context [list]`, each context and whether this
-// shell is inside it, and `kennel context hook`, the SessionStart hook.
+// shell is inside it. `kennel context hook` is the older name of `kennel
+// hook context`, which hook files setup wrote before still run.
 func cmdContext(args []string) int {
 	if len(args) > 0 && args[0] == "rex-place" {
 		return cmdRexPlace(args[1:])

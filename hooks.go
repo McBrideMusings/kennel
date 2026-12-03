@@ -19,7 +19,7 @@ import (
 //	# kennel-hook: adapter    an edit guard that needs apply_patch split per file
 //
 // A script with no tag line is claude-only and never leaves Claude. kennel's
-// own handlers (kennel vault hook, kennel vault sync) need no tag: the edit
+// own handlers (kennel hook vault, kennel vault sync, kennel hook context) need no tag: the edit
 // hook goes everywhere as an adapter, the sync as portable.
 
 const (
@@ -31,11 +31,11 @@ const (
 
 var tagLine = regexp.MustCompile(`^#\s*kennel-hook:\s*(\S+)\s*$`)
 
-// ownCommand is a whole command that is one binary running `vault hook` or
-// `vault sync`, the binary bare or single-quoted; wrappedCommand is a
+// ownCommand is a whole command that is one binary running `hook vault`,
+// `hook context` or `vault sync` (or the older `vault hook`, `context hook`), the binary bare or single-quoted; wrappedCommand is a
 // generated `<kennel> hook <tool> -- /bin/sh -c '<command>'` entry.
 var (
-	ownCommand     = regexp.MustCompile(`^\s*('[^']*'|[^\s'"]+)\s+(vault\s+hook|vault\s+sync|context\s+hook)\s*$`)
+	ownCommand     = regexp.MustCompile(`^\s*('[^']*'|[^\s'"]+)\s+(hook\s+vault|hook\s+context|vault\s+hook|vault\s+sync|context\s+hook)\s*$`)
 	wrappedCommand = regexp.MustCompile(`^\s*('[^']*'|[^\s'"]+)\s+hook\s+(codex|pi)\s+--\s+/bin/sh\s+-c\s+('.*')\s*$`)
 )
 
@@ -56,11 +56,19 @@ func isKennelBinary(word string) bool {
 func kennelOwn(command string) bool { return ownSubcommand(command) != "" }
 
 // ownSubcommand is the kennel subcommand a kennel-own hook command runs
-// ("vault hook", "vault sync" or "context hook"), unwrapping a generated
-// Codex or pi entry; "" for any other command.
+// ("hook vault", "vault sync" or "hook context"), unwrapping a generated
+// Codex or pi entry; "" for any other command. The older spellings `vault
+// hook` and `context hook` read as their `hook` forms.
 func ownSubcommand(command string) string {
 	if m := ownCommand.FindStringSubmatch(command); m != nil && isKennelBinary(m[1]) {
-		return strings.Join(strings.Fields(m[2]), " ")
+		sub := strings.Join(strings.Fields(m[2]), " ")
+		switch sub {
+		case "vault hook":
+			return "hook vault"
+		case "context hook":
+			return "hook context"
+		}
+		return sub
 	}
 	if m := wrappedCommand.FindStringSubmatch(command); m != nil && isKennelBinary(m[1]) {
 		if inner, ok := shellUnquote(m[3]); ok {
@@ -102,7 +110,7 @@ func (h hookHandler) sharedIn(cfg *Config, target string) bool {
 	if !h.shared(target) || !cfg.writesHooks(target) {
 		return false
 	}
-	return cfg.optedIn(target) || ownSubcommand(h.Command) == "context hook"
+	return cfg.optedIn(target) || ownSubcommand(h.Command) == "hook context"
 }
 
 // shellUnquote reverses shellQuote: one single-quoted word whose quotes
@@ -514,7 +522,7 @@ func jsString(s string) string {
 	return string(b)
 }
 
-const piExtensionSource = `// Written by ` + "`kennel setup apply`" + `; a later apply overwrites it.
+const piExtensionSource = `// Written by ` + "`kennel doctor --fix`" + `; a later fix overwrites it.
 // Runs the Claude Code hooks tagged portable or adapter from pi's
 // session_start, tool_call and tool_result events, each through ` + "`kennel hook pi`" + `.
 // Context a SessionStart hook returns goes into the system prompt as the
@@ -559,7 +567,7 @@ export default function (pi: ExtensionAPI) {
 	let handlers: Handler[] = [];
 	let loadError = "";
 	let context = "";
-	const listed = spawnSync(KENNEL, ["setup", "list", "pi"], { encoding: "utf8" });
+	const listed = spawnSync(KENNEL, ["hook", "list", "pi"], { encoding: "utf8" });
 	try {
 		if (listed.status !== 0) throw new Error((listed.stderr || String(listed.error)).trim());
 		handlers = JSON.parse(listed.stdout);

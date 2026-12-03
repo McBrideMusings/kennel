@@ -10,3 +10,6 @@
 # Per-machine deploy settings and notes (CLAUDE.local.md says what .env holds)
 .env
 CLAUDE.local.md
+
+# Vault skills linked per machine with kennel vault install --project
+.claude/skills/cli-design

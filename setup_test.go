@@ -13,6 +13,9 @@ func TestKennelOwn(t *testing.T) {
 		"'/Users/p/go/bin/kennel' vault hook": true,
 		"$HOME/go/bin/kennel vault sync":      true,
 		"kennel vault hook":                   true,
+		"kennel hook vault":                   true,
+		"'/bin/kennel' hook context":          true,
+		"kennel hook vault && rm -rf ~":       false,
 		"'/bin/kennel' hook codex -- /bin/sh -c ''\\''/bin/kennel'\\'' vault hook'": true,
 		"/bin/kennel hook codex -- /bin/sh -c 'bash ~/.claude/hooks/guard.sh'":      false,
 		"git commit -m 'ran kennel vault sync'":                                     false,
@@ -65,7 +68,7 @@ func TestClaudeSettingsJSONKeepsTheRest(t *testing.T) {
 	}
 	post := s.Hooks["PostToolUse"]
 	if len(post) != 2 || len(post[0].Hooks) != 1 || post[0].Hooks[0].Command != "bash ~/.claude/hooks/fmt.sh" ||
-		post[1].Hooks[0].Command != "'/bin/kennel' vault hook" || post[1].Matcher != "Edit|Write|MultiEdit" {
+		post[1].Hooks[0].Command != "'/bin/kennel' hook vault" || post[1].Matcher != "Edit|Write|MultiEdit" {
 		t.Fatalf("PostToolUse groups wrong:\n%s", out)
 	}
 	if again, _ := claudeSettingsJSON(out, "/bin/kennel", false, false); string(again) != string(out) {
