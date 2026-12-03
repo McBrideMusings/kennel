@@ -65,7 +65,11 @@ for entry in $KENNEL_HOSTS; do
   fi
   read -r goos goarch <<<"$platform"
   bin=$out/kennel-$name
-  CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go -C "$here" build -o "$bin" .
+  if ! CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go -C "$here" build -o "$bin" .; then
+    echo "$name: FAIL build for $goos/$goarch" >&2
+    failed=1
+    continue
+  fi
   want=$(shasum -a 256 "$bin" | cut -d' ' -f1)
   # Upload beside the old binary, run it once, then rename, so the old kennel stays until the
   # new one has run there and a running kennel is never half-written.
