@@ -42,6 +42,19 @@ and hook scripts that syncs between machines. `kennel help` prints every command
   (`links`, `generates`, `reads only`, `unsupported`) and why. Run it before assuming a
   harness supports something; a command it does not allow exits 1 with that reason.
 
+## Changing guidance
+
+- The vault keeps several variants of skills, snippets and recipes on purpose, so different
+  configurations of guidance can be tried and compared. It is not a set of copies to bring
+  into line.
+- A fix to guidance changes this machine's setup only: this machine's recipe, or a new snippet
+  variant that only this machine's recipe names. Never edit a snippet another recipe also
+  names (that changes other machines); in a built file, a change to a part that comes from
+  such a snippet goes into a new variant instead.
+- Never search the vault for other copies of a rule to fix, and never offer to edit kennel's
+  skills, other vault skills or their descriptions. Edit a vault item only when the person
+  names it.
+
 ## Syncing
 
 - `[vault] home` in `~/.config/kennel/config.toml` names the one home repository every
