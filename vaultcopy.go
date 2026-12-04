@@ -39,8 +39,8 @@ func (v *vault) topItem(arg string) (string, error) {
 		return "", err
 	}
 	dir, name := filepath.Split(rel)
-	if (dir != "skills/" && dir != "snippets/" && dir != "hooks/" && dir != "statuslines/") || name == "" {
-		return "", fmt.Errorf("%s is not a skill, snippet, hook or status line; name skills/<name>, snippets/<name>.md, hooks/<name>, statuslines/<name> or a bare name", rel)
+	if (dir != "skills/" && dir != "snippets/" && dir != "hooks/" && dir != "statuslines/" && dir != "recipes/") || name == "" {
+		return "", fmt.Errorf("%s is not a skill, snippet, hook, status line or recipe; name skills/<name>, snippets/<name>.md, hooks/<name>, statuslines/<name>, recipes/<name>.md or a bare name", rel)
 	}
 	if _, err := os.Lstat(filepath.Join(v.dir, rel)); err != nil {
 		return "", fmt.Errorf("the vault holds no %s", rel)
@@ -408,7 +408,7 @@ type vaultLink struct {
 }
 
 // itemKinds are the vault's top-level folders, one per kind of item.
-var itemKinds = []string{"skills", "snippets", "hooks", "statuslines"}
+var itemKinds = []string{"skills", "snippets", "hooks", "statuslines", "recipes"}
 
 // linkedItem is the vault item the link at p points into, and whether the
 // vault no longer holds it. It resolves the link's own target, so a link to
@@ -593,6 +593,12 @@ func vaultRm(v *vault, arg string) int {
 			fmt.Printf("linked    %s\n", tilde(p))
 		}
 		return failf("%s is still linked from %d place(s); remove those links first", rel, len(linked))
+	}
+	if users := v.buildUsers(cfg, rel); len(users) > 0 {
+		for _, u := range users {
+			fmt.Printf("used by   %s\n", u)
+		}
+		return failf("%s is still used by %d recipe or build(s); remove it from those first", rel, len(users))
 	}
 	// To the Trash, not deleted: a file the item's own .gitignore hides has
 	// no copy in the vault's history.

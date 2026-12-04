@@ -90,6 +90,7 @@ type Config struct {
 	Shared   map[string]map[string][]string // profile → tool → its own shared list, when it has one
 	Copied   map[string]copyOrigin          // a copy's absolute path → the vault item and commit it came from
 	Contexts map[string]*AgentContext       // [contexts] merged over the built-ins
+	Builds   map[string]string              // a built file's absolute path → its vault recipe, recipes/<name>.md
 }
 
 // copyOrigin is a [copied] value, "vault:<item>@<sha>": the vault item a copy
@@ -196,6 +197,7 @@ type rawConfig struct {
 	Profiles map[string]map[string]profileTool `toml:"profiles"`
 	Copied   map[string]string                 `toml:"copied"`
 	Contexts map[string]rawContext             `toml:"contexts"`
+	Builds   map[string]string                 `toml:"builds"`
 }
 
 func home() string {
@@ -253,7 +255,7 @@ func loadConfig() (*Config, error) {
 		return nil, fmt.Errorf("%s: unknown key %s", path, und[0])
 	}
 
-	cfg := &Config{Path: path, Hooks: raw.Hooks, Tools: map[string]*Tool{}, Profiles: map[string]map[string]string{}, Shared: map[string]map[string][]string{}, Shares: map[string]*Share{}, Copied: map[string]copyOrigin{}}
+	cfg := &Config{Path: path, Hooks: raw.Hooks, Tools: map[string]*Tool{}, Profiles: map[string]map[string]string{}, Shared: map[string]map[string][]string{}, Shares: map[string]*Share{}, Copied: map[string]copyOrigin{}, Builds: map[string]string{}}
 	var problems []string
 	cfg.Contexts, problems = buildContexts(raw.Contexts)
 	for p, v := range raw.Copied {
@@ -265,6 +267,16 @@ func loadConfig() (*Config, error) {
 			problems = append(problems, fmt.Sprintf("[copied] %q = %q must be \"vault:skills/<name>@<sha>\", \"vault:snippets/<name>.md@<sha>\", \"vault:hooks/<name>@<sha>\" or \"vault:statuslines/<name>@<sha>\"", p, v))
 		default:
 			cfg.Copied[abs] = o
+		}
+	}
+	for p, recipe := range raw.Builds {
+		switch abs := expand(p); {
+		case !filepath.IsAbs(abs):
+			problems = append(problems, fmt.Sprintf("[builds] %q must be an absolute path or start with ~/", p))
+		case !validRecipe(recipe):
+			problems = append(problems, fmt.Sprintf("[builds] %q = %q must name a recipe, \"recipes/<name>.md\"", p, recipe))
+		default:
+			cfg.Builds[abs] = recipe
 		}
 	}
 	for name, rt := range raw.Tools {

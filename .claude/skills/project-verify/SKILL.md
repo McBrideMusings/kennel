@@ -10,7 +10,9 @@ description: "kennel: prove a change works on the real CLI — routing, expiry, 
    command against a throwaway `HOME`. A pass prints `PASS` on every line and exits 0; it
    deletes its sandbox. Its vault cases hold the per-item model: only linked items sync, a
    joining machine links nothing and keeps its own folders, and a link to an item another
-   machine removed shows in that sync, in `vault status` and in `kennel doctor`.
+   machine removed shows in that sync, in `vault status` and in `kennel doctor`. Its build cases
+   carry a recipe to a second machine, move its hand-written file only on `kennel build`, and
+   take that machine's edit back through home into this machine's rebuilt file.
 3. `bash .claude/skills/project-verify/tools/hooks.sh` — runs this Mac's real hook scripts (their vault copies, wired or not) through
    `kennel hook codex|pi` (attribution deny, ask→deny, rewrite→deny, a two-file apply_patch,
    a pi deny), then `kennel doctor --fix` in a throwaway HOME seeded with copies of the real

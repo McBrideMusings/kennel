@@ -19,7 +19,8 @@ type vaultItem struct {
 	Links []vaultLink `json:"links"`           // this machine's links to it; null for a kind no harness links
 	Venv  *venvState  `json:"venv,omitempty"`  // a skill's venv, when it declares requirements.txt
 	// Plugin marks a skill holding .claude-plugin/plugin.json, which Claude loads as a plugin.
-	Plugin bool `json:"plugin,omitempty"`
+	Plugin bool     `json:"plugin,omitempty"`
+	Builds []string `json:"builds,omitempty"` // a recipe's [builds] outputs on this machine
 }
 
 // vaultCopyState is one [copied] record and whether the vault moved ahead of it.
@@ -37,6 +38,7 @@ type vaultList struct {
 	Snippets    []vaultItem      `json:"snippets"`
 	Hooks       []vaultItem      `json:"hooks"`
 	Statuslines []vaultItem      `json:"statuslines"`
+	Recipes     []vaultItem      `json:"recipes"`
 	Copies      []vaultCopyState `json:"copies"`
 }
 
@@ -59,8 +61,8 @@ func vaultLs(v *vault, args []string) int {
 	if err != nil {
 		return failf("%v", err)
 	}
-	l := vaultList{Dir: v.dir, Skills: []vaultItem{}, Snippets: []vaultItem{}, Hooks: []vaultItem{}, Statuslines: []vaultItem{}, Copies: []vaultCopyState{}}
-	for _, kind := range []string{"skills", "snippets", "hooks", "statuslines"} {
+	l := vaultList{Dir: v.dir, Skills: []vaultItem{}, Snippets: []vaultItem{}, Hooks: []vaultItem{}, Statuslines: []vaultItem{}, Recipes: []vaultItem{}, Copies: []vaultCopyState{}}
+	for _, kind := range itemKinds {
 		ents, err := os.ReadDir(filepath.Join(v.dir, kind))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return failf("%v", err)
@@ -71,7 +73,7 @@ func vaultLs(v *vault, args []string) int {
 				continue
 			}
 			it := vaultItem{Name: e.Name(), Item: kind + "/" + e.Name(), Path: p}
-			if kind != "snippets" {
+			if kind != "snippets" && kind != "recipes" {
 				it.Links = []vaultLink{}
 				for _, lk := range links {
 					if lk.Item == it.Item {
@@ -101,7 +103,16 @@ func vaultLs(v *vault, args []string) int {
 				} else {
 					l.Statuslines = append(l.Statuslines, it)
 				}
-			} else if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") {
+			} else if kind == "recipes" && e.Type().IsRegular() && validRecipe(it.Item) {
+				it.Name = strings.TrimSuffix(e.Name(), ".md")
+				it.Builds = []string{}
+				for _, out := range cfg.buildOutputs() {
+					if cfg.Builds[out] == it.Item {
+						it.Builds = append(it.Builds, out)
+					}
+				}
+				l.Recipes = append(l.Recipes, it)
+			} else if kind == "snippets" && e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") {
 				it.Name = strings.TrimSuffix(e.Name(), ".md")
 				l.Snippets = append(l.Snippets, it)
 			}
@@ -119,8 +130,19 @@ func vaultLs(v *vault, args []string) int {
 	if asJSON {
 		return printJSON(l)
 	}
-	for _, it := range slices.Concat(l.Skills, l.Snippets, l.Hooks, l.Statuslines) {
+	for _, it := range slices.Concat(l.Skills, l.Snippets, l.Hooks, l.Statuslines, l.Recipes) {
 		label := it.Item
+		if it.Builds != nil {
+			if len(it.Builds) == 0 {
+				fmt.Printf("%s  builds nothing on this machine\n", label)
+				continue
+			}
+			for i, o := range it.Builds {
+				it.Builds[i] = tilde(o)
+			}
+			fmt.Printf("%s  builds %s\n", label, strings.Join(it.Builds, ", "))
+			continue
+		}
 		if it.Plugin {
 			label += "  (plugin)"
 		}

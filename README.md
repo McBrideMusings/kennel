@@ -138,12 +138,12 @@ link goes is reported as blocked and left alone. Profile homes need nothing extr
 
 `kennel doctor` checks this machine against the config and changes nothing: the config, each
 profile home's shared links, each share link, the files kennel writes into each harness (its
-setup), the vault, each Claude plugin, the routes and this shell's variables. It exits 1 on any problem and names
+setup), the vault, each Claude plugin, each `[builds]` file, the routes and this shell's variables. It exits 1 on any problem and names
 the fix; `--json` prints the same report for scripts.
 
 `kennel doctor --fix` first makes every safe create the checks ask for: each profile home and
-its shared links, each share link (recorded in the links record), and each setup file below,
-written only when its bytes change. It never moves or deletes anything; what it cannot fix
+its shared links, each share link (recorded in the links record), each setup file below,
+written only when its bytes change, and each `[builds]` file (see [Builds](#builds)). It never moves or deletes anything; what it cannot fix
 stays a `FAIL` in the report it prints after. Its writes go to stderr and the report to
 stdout. Run it on every machine after installing or upgrading kennel or editing the config.
 
@@ -275,9 +275,9 @@ prompt section in `before_agent_start`, so the model has it from the first turn.
 
 ## Vault
 
-The vault keeps skills, snippets, hook scripts and status line scripts, with every change committed. It lives in
+The vault keeps skills, snippets, hook scripts, status line scripts and recipes, with every change committed. It lives in
 `~/.local/share/kennel/` (`$XDG_DATA_HOME/kennel/` when set): the files in `vault/`
-(`skills/<name>/`, `snippets/<name>.md`, `hooks/<name>`, `statuslines/<name>`) and their history in `vault.git/`
+(`skills/<name>/`, `snippets/<name>.md`, `hooks/<name>`, `statuslines/<name>`, `recipes/<name>.md`) and their history in `vault.git/`
 beside it, so the folder holds no `.git`.
 
 With a home set, every machine's vault syncs with one git repository, such as a bare
@@ -308,13 +308,13 @@ drops it. `vault status` and `kennel doctor` keep listing the link until one of 
 | Command | Does |
 | --- | --- |
 | `kennel vault join <home>` | writes `[vault] home` into config.toml (creating it when missing) and starts the vault from home's history; links nothing. Refuses a vault with its own history and a config that names another home, and writes no config when home is unreachable. A local path is written absolute, from `~` |
-| `kennel vault add <path> [--kind statusline\|hook]` | copies a skill folder or snippet `.md` into the vault, or with `--kind` one script into `statuslines/` or `hooks/`, commits it, moves the original to `~/.Trash` and puts a link to the vault copy where it was |
+| `kennel vault add <path> [--kind statusline\|hook\|recipe]` | copies a skill folder or snippet `.md` into the vault, or with `--kind` one script into `statuslines/` or `hooks/` or one recipe into `recipes/`, commits it, moves the original to `~/.Trash` and puts a link to the vault copy where it was |
 | `kennel vault install <item> <claude\|codex\|pi> [--project <dir>]` | links a vault skill into that harness's global skills folder, or the one at the project's git root (`.claude/skills`, `.agents/skills`, `.pi/skills`); links a vault hook into Claude's `hooks/`, or the project's `.claude/hooks` (each machine's `settings.json` picks which hooks run). An original already at the link's path goes to `~/.Trash` when its files equal the item's last commit; otherwise install refuses, naming each differing file. Links a vault status line into Claude's home and sets `statusLine` in its `settings.json` to run it, refusing when `statusLine` already runs another command |
-| `kennel vault rm <item>` | moves the item to `~/.Trash` and commits its removal, and deletes the venv kennel built for a removed skill; refuses while a link points at it, listing each link |
+| `kennel vault rm <item>` | moves the item to `~/.Trash` and commits its removal, and deletes the venv kennel built for a removed skill; refuses while a link points at it, listing each link, and refuses a snippet a recipe includes and a recipe `[builds]` names |
 | `kennel vault copy <item> <path>` | writes the item's files to `<path>` (inside it when it is a folder) and records `"<path>" = "vault:<item>@<sha>"` in config.toml's `[copied]` table, changing no other line |
 | `kennel vault update <path>` | rewrites a recorded copy to the item's last commit and its `[copied]` sha; refuses a copy whose files differ from the commit it records |
 | `kennel vault unlink <path>` | replaces a link to a vault item with the item's files at its last commit and records it in `[copied]`, so it updates like a copy; a link to an item home removed gets the files from before the removal |
-| `kennel vault ls [--json]` | the vault's skills, snippets, hooks and status lines (a skill that is a Claude plugin marked `(plugin)`), each with the links to it on this machine: path, the harnesses that read that folder, and the project for a project link (`not linked` when none); and each `[copied]` copy with the item's last commit; a copy the vault moved ahead of names its `update` command; a skill with `requirements.txt` shows its venv folder and state |
+| `kennel vault ls [--json]` | the vault's skills, snippets, hooks, status lines and recipes (a skill that is a Claude plugin marked `(plugin)`), each with the links to it on this machine: path, the harnesses that read that folder, and the project for a project link (`not linked` when none); and each `[copied]` copy with the item's last commit; a copy the vault moved ahead of names its `update` command; a skill with `requirements.txt` shows its venv folder and state; a recipe shows the files it builds on this machine (`builds nothing on this machine` when none) |
 | `kennel vault venv <skill>` | the skill's venv folder and its state: `current`, `missing`, `stale` (`requirements.txt` changed since the build), `failed` (the last build from this `requirements.txt` failed) or `unmanaged` (a folder kennel did not build is there) |
 | `kennel vault venv --build` | builds every venv a linked skill needs that is not current, retrying a failed one, and removes the venvs of skills the vault no longer holds; uv's last line names a failure. Neither `venv` command syncs first |
 | `kennel vault sync` | merges with `[vault] home` and pushes; prints each conflict copy |
@@ -344,6 +344,32 @@ once every package installed, so a failed one leaves the old venv working; a fai
 not retried in the background until `requirements.txt` changes. kennel deletes and rebuilds
 only the venvs it built, which carry a `.kennel-requirements` stamp, and leaves any other
 folder at that path alone; `vault ls` and `kennel doctor` show each venv's state.
+
+### Builds
+
+A build is a real file, such as `~/.claude/CLAUDE.md`, that kennel writes from a vault recipe.
+A recipe (`recipes/<name>.md`, filed with `kennel vault add <file> --kind recipe`) is text
+lines copied as written and `@snippets/<name>.md` lines, each replaced by that snippet; any
+other `@` line, such as a Claude Code `@path` import, is text. Each machine names its own
+builds in config.toml:
+
+```toml
+[builds]
+"~/.claude/CLAUDE.md" = "recipes/agent.md"
+```
+
+`kennel build` writes each one. The file starts with a header holding the recipe's hash and a
+hash of the rest, and each part sits under a `<!-- kennel: <source> sha256:<hash> -->` line;
+Claude Code strips block-level HTML comments before loading the file, so the markers cost no
+context. An edit to the built file goes back to its source: `kennel build` and the edit hook
+write each part whose text changed into its snippet or the recipe and commit it, and a part
+left alone never overwrites the vault, so a change another machine synced stays. A source
+changed both in the file and in the vault since the build stops that build with a message
+naming it, and nothing is written. A file at that path kennel did not build is moved to the
+Trash by `kennel build` only; a sync, a vault command and `doctor --fix` leave it and report
+it. A link at that path is refused. After every vault command and sync, kennel rebuilds each
+build whose recipe or snippets changed; `kennel doctor`'s Builds section shows each one's
+state. `vault rm` refuses a snippet any recipe includes and a recipe `[builds]` names.
 
 The edit hook is `kennel hook vault`, which `kennel doctor --fix` wires into Claude, Codex
 (matching `apply_patch` too, one call per file) and pi. `kennel hook` sets `KENNEL_HARNESS`

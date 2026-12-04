@@ -9,6 +9,7 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   rewrite config.toml through `tomledit.go`'s line editors (one share array, one table entry: `[copied]` and `[vault] home`), `hooks.go` generates Codex and pi hook files from Claude's hook list, `setup.go` plans and writes kennel's own hooks into Claude's settings.json, those generated files and the embedded `skill/SKILL.md` into each harness (`kennel doctor --fix` runs it; `kennel setup` is its older name),
   `hookrun.go` is the `kennel hook` wrapper, `vault.go` holds the vault store and `kennel vault`, `vaultcopy.go` its install, rm, copy and update, `vaultls.go` its ls and unlink, `vaultvenv.go` the uv venvs built for skills that declare `requirements.txt`, `plugin.go` the Claude plugins kept as vault skills (their hooks and doctor's Plugins section), `statusline.go` the status line install that writes Claude's `statusLine`, `vaultsync.go` its join and sync with the optional `[vault] home` git repository and `vault status`,
   `compat.go` is the compatibility table every command checks and `kennel compat`,
+  `build.go` is `kennel build`, which writes each `[builds]` file from its vault recipe and writes edits back to their snippets,
   `harness.go` is `kennel harness show`, which reads what Claude, Codex or pi gets in one scope,
   `recent.go` is `kennel harness recent`, the project picker's folders,
   `mcp.go` is `kennel mcp`, the stdio MCP server serving `app/harness.html` (marked and DOMPurify inlined from
@@ -19,14 +20,15 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
 - `use`, `default`, `route add`, `route rm` and `route prune` print one line per tool they change (`perTool`); `env` prints none.
 - `kennel env` runs on every `cd` in every shell. Keep it to one config read, one routes
   read and one `git rev-parse`.
-- `kennel doctor` checks and writes nothing; `doctor --fix` (profile links, share links, setup files) never moves or deletes anything; it reports and exits 1. `vault add` moves the
+- `kennel doctor` checks and writes nothing; `doctor --fix` (profile links, share links, setup files, builds) never moves or deletes anything; it reports and exits 1.
+  `kennel build` writes only the files `[builds]` names, moves a file there it did not build to the Trash, and writes back only parts whose text changed since the build. `vault add` moves the
   original to the Trash and links the vault copy in its place; `vault install` does the same
   only for an original whose files equal the item's last commit.
   `vault update` replaces a copy's files only when they match the vault commit it records.
   `vault unlink` removes only a link into the vault, after the item's files are written beside it.
   `vault venv --build` and `vault rm` delete or replace only a venv holding kennel's `.kennel-requirements` stamp.
 - Only items linked on purpose sync: `vault install` links one item at a time, and kennel never
-  links a whole harness folder or touches an entry in one that is not a link into the vault.
+  links a whole harness folder or touches an entry in one that is not a link into the vault, except a `[builds]` file.
 - The vault's git calls always pass `--git-dir` and `--work-tree`; the vault has no `.git`;
   its only remote is the optional `[vault] home`, which `vaultsync.go` alone talks to.
 - Tests run against a throwaway `HOME` and `KENNEL_CONFIG_DIR`, never the real config.

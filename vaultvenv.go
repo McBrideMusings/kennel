@@ -264,6 +264,7 @@ func (v *vault) afterSync() {
 	if err != nil {
 		return
 	}
+	v.buildsAfterSync(cfg)
 	venvs, err := v.venvSkills(cfg)
 	if err != nil {
 		logf("vault venv: %v", err)

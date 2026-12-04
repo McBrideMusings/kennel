@@ -29,6 +29,7 @@ const usage = `kennel — route directories to coding-agent profiles
   kennel doctor [--fix] [--json]           check, or fix then check, this machine against the config
   kennel share add|rm|undo|prune           cross-tool links in [shares]
   kennel vault ls|add|install|rm|sync|...  the synced skills, snippets and hooks
+  kennel build                             write each [builds] file from its vault recipe
   kennel context [list] | rex-place        session-start text per runtime environment (Rex, Wheel)
   kennel harness show|recent               what Claude, Codex or pi gets in a scope
   kennel file log|show   kennel compat     a file's history; what each harness supports
@@ -59,9 +60,11 @@ const usageAll = `kennel — every command
                                            a Rex pane's window, neighbour, side, ratio and label, and the command that recreates it there
   kennel doctor [--fix] [--json]           check config, links, shares, kennel's hook files, the vault, routes
                                            and this shell; --fix first creates what is missing (never deletes)
+  kennel build                             write each [builds] file from its vault recipe; an edited
+                                           build's parts go back to their snippets and recipe first
   kennel compat [--json]                   what kennel does with each syncable element in Claude, Codex and pi
-  kennel vault add <path> [--kind statusline|hook]
-                                           move a skill folder, snippet or script into the vault, link it back
+  kennel vault add <path> [--kind statusline|hook|recipe]
+                                           move a skill folder, snippet, script or recipe into the vault, link it back
   kennel vault install <item> <claude|codex|pi> [--project <dir>]
                                            link a vault skill into a harness's global or project skills,
                                            or a status line into Claude's home and its statusLine
@@ -128,6 +131,9 @@ const configHelp = `Config: ~/.config/kennel/config.toml (KENNEL_CONFIG_DIR move
 
   [copied]                      # written by kennel vault copy and update
   "~/Projects/app/.claude/skills/recomp" = "vault:skills/recomp@3f2a9c1d0e4b7a6f5e8d9c0b1a2f3e4d5c6b7a8f"
+
+  [builds]                      # optional: real files kennel build writes from vault recipes
+  "~/.claude/CLAUDE.md" = "recipes/agent.md"   # text lines as written, @snippets/<name>.md lines inlined
 
   [hooks]                       # optional: run Claude's tagged hooks elsewhere
   codex = true                  # rewrite ~/.codex/hooks.json entries into ~/.claude/hooks
@@ -230,13 +236,15 @@ func run(args []string) int {
 		return cmdHarness(cfg, args[1:])
 	case "doctor":
 		return cmdDoctor(cfg, args[1:])
+	case "build":
+		return cmdBuild(cfg, args[1:])
 	}
 	return unknownCommand(args[0])
 }
 
 // commands are the top-level words run accepts, for typo suggestions.
 var commands = []string{"use", "default", "route", "which", "homes", "doctor", "share", "vault",
-	"context", "harness", "file", "compat", "init", "help", "env", "hook", "mcp", "link", "setup"}
+	"context", "harness", "file", "compat", "init", "help", "env", "hook", "mcp", "link", "setup", "build"}
 
 // unknownCommand names the nearest command and runs nothing.
 func unknownCommand(word string) int {
@@ -984,6 +992,15 @@ func doctorFix(cfg *Config) {
 	} else {
 		writeSetup(cfg, outs)
 	}
+	if len(cfg.Builds) > 0 {
+		if v, err := openVault(); err != nil {
+			failf("%v", err)
+		} else {
+			for _, r := range v.runBuilds(cfg, false) {
+				fmt.Fprintln(confirm(), buildLine(r))
+			}
+		}
+	}
 }
 
 func doctorChecks(cfg *Config) *doctorReport {
@@ -1049,6 +1066,9 @@ func doctorChecks(cfg *Config) *doctorReport {
 
 	r.section("Plugins")
 	doctorPlugins(cfg, r)
+
+	r.section("Builds")
+	doctorBuilds(cfg, r)
 
 	r.section("Routes")
 	lines, err := readRoutes()

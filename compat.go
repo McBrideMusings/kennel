@@ -54,9 +54,9 @@ var compat = []compatRow{
 		Cell{Links, "vault install links the skill folder; setup writes hooks.json entries for its tagged hook scripts when [hooks] codex = true; its commands, agents, .mcp.json and bin/ do not reach Codex"},
 		Cell{Links, "vault install links the skill folder; setup writes its tagged hook scripts into extensions/kennel-hooks.ts when [hooks] pi = true; its commands, agents, .mcp.json and bin/ do not reach pi"}},
 	{"snippet",
-		Cell{Unsupported, "no harness loads a snippet on its own; vault copy writes it into a project"},
-		Cell{Unsupported, "no harness loads a snippet on its own; vault copy writes it into a project"},
-		Cell{Unsupported, "no harness loads a snippet on its own; vault copy writes it into a project"}},
+		Cell{Unsupported, "no harness loads a snippet on its own; a recipe includes it, or vault copy writes it into a project"},
+		Cell{Unsupported, "no harness loads a snippet on its own; a recipe includes it, or vault copy writes it into a project"},
+		Cell{Unsupported, "no harness loads a snippet on its own; a recipe includes it, or vault copy writes it into a project"}},
 	{"hook",
 		Cell{Links, "vault install links the script into hooks/; each machine's settings.json picks which hooks run"},
 		Cell{Generates, "setup writes hooks.json entries for tagged scripts when [hooks] codex = true"},
@@ -66,9 +66,9 @@ var compat = []compatRow{
 		Cell{Unsupported, "Codex's status line is built-in items in [tui] status_line; it runs no script"},
 		Cell{Unsupported, "pi has no status line setting; a footer is extension code"}},
 	{"guidance",
-		Cell{ReadsOnly, "harness show guidance lists CLAUDE.md; [shares] links files between harnesses"},
-		Cell{ReadsOnly, "harness show guidance lists AGENTS.md; [shares] links files between harnesses"},
-		Cell{ReadsOnly, "harness show guidance lists AGENTS.md; [shares] links files between harnesses"}},
+		Cell{Generates, "kennel build writes CLAUDE.md as a real file from a vault recipe in [builds]; harness show guidance lists it"},
+		Cell{Generates, "kennel build writes AGENTS.md as a real file from a vault recipe in [builds]; harness show guidance lists it"},
+		Cell{Generates, "kennel build writes AGENTS.md as a real file from a vault recipe in [builds]; harness show guidance lists it"}},
 	{"permissions",
 		Cell{ReadsOnly, "harness show permissions lists settings.json's rules"},
 		Cell{ReadsOnly, "harness show permissions lists config.toml's approval settings and rules"},
@@ -110,7 +110,7 @@ func requireSupport(element, harness string, want Support) error {
 
 // vaultKind is the compat element a vault item belongs to, by its folder.
 func vaultKind(rel string) string {
-	for prefix, kind := range map[string]string{"skills/": "skill", "snippets/": "snippet", "hooks/": "hook", "statuslines/": "statusline"} {
+	for prefix, kind := range map[string]string{"skills/": "skill", "snippets/": "snippet", "hooks/": "hook", "statuslines/": "statusline", "recipes/": "guidance"} {
 		if strings.HasPrefix(rel, prefix) {
 			return kind
 		}

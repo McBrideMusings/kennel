@@ -16,7 +16,7 @@ import (
 
 const vaultUsage = `usage:
   kennel vault join <home>                              set [vault] home and start the vault from home's history; links nothing
-  kennel vault add <path> [--kind statusline|hook]      move a skill folder, snippet .md or script into the vault and link it back
+  kennel vault add <path> [--kind statusline|hook|recipe]   move a skill folder, snippet .md, script or recipe .md into the vault and link it back
   kennel vault install <item> <claude|codex|pi> [--project <dir>]   link a skill into a harness's skills, a hook into Claude's hooks, or a status line into Claude
   kennel vault rm <item>                                remove an item no link points at
   kennel vault copy <item> <path>                       copy an item into a project and record it in config.toml
@@ -32,7 +32,8 @@ const vaultUsage = `usage:
   kennel vault show <item>[@<rev>]                      the item's files at a commit`
 
 // A vault holds skills (skills/<name>/), snippets (snippets/<name>.md), hook
-// scripts (hooks/<name>) and status line scripts (statuslines/<name>). Its history is a git repository kept beside it
+// scripts (hooks/<name>), status line scripts (statuslines/<name>) and
+// recipes (recipes/<name>.md, which kennel build turns into files). Its history is a git repository kept beside it
 // in vault.git, so the vault folder holds no .git; every git call names both
 // directories. With [vault] home set it syncs with that one repository.
 type vault struct {
@@ -214,12 +215,12 @@ func (v *vault) item(arg string) (string, error) {
 		}
 		return rel, nil
 	}
-	for _, rel := range []string{filepath.Join("skills", arg), filepath.Join("snippets", arg+".md"), filepath.Join("hooks", arg), filepath.Join("statuslines", arg)} {
+	for _, rel := range []string{filepath.Join("skills", arg), filepath.Join("snippets", arg+".md"), filepath.Join("hooks", arg), filepath.Join("statuslines", arg), filepath.Join("recipes", arg+".md")} {
 		if _, err := os.Lstat(filepath.Join(v.dir, rel)); err == nil {
 			return rel, nil
 		}
 	}
-	return "", fmt.Errorf("no skill, snippet, hook or status line named %s in %s", arg, tilde(v.dir))
+	return "", fmt.Errorf("no skill, snippet, hook, status line or recipe named %s in %s", arg, tilde(v.dir))
 }
 
 func cmdVault(args []string) int {
@@ -271,7 +272,7 @@ func cmdVault(args []string) int {
 	}
 	switch sub {
 	case "add":
-		const use = "usage: kennel vault add <path> [--kind statusline|hook]"
+		const use = "usage: kennel vault add <path> [--kind statusline|hook|recipe]"
 		kind := ""
 		if len(args) == 3 && args[1] == "--kind" {
 			kind, args = args[2], args[:1]
@@ -316,7 +317,7 @@ func cmdVault(args []string) int {
 }
 
 // addKinds are the plain-file kinds vault add --kind files, by their folder.
-var addKinds = map[string]string{"statusline": "statuslines", "hook": "hooks"}
+var addKinds = map[string]string{"statusline": "statuslines", "hook": "hooks", "recipe": "recipes"}
 
 // vaultAdd copies a skill folder, a snippet file, or with kind a status line
 // or hook script into the vault, commits it, moves the original to the Trash
@@ -325,7 +326,7 @@ var addKinds = map[string]string{"statusline": "statuslines", "hook": "hooks"}
 func vaultAdd(v *vault, arg, kind string) int {
 	folder, ok := addKinds[kind]
 	if kind != "" && !ok {
-		return failf("unknown --kind %q (statusline, hook)", kind)
+		return failf("unknown --kind %q (statusline, hook, recipe)", kind)
 	}
 	src, err := filepath.Abs(expand(arg))
 	if err != nil {
@@ -341,7 +342,9 @@ func vaultAdd(v *vault, arg, kind string) int {
 		target, _ := os.Readlink(src)
 		return failf("%s is already a link to %s", tilde(src), tilde(target))
 	case kind != "" && !fi.Mode().IsRegular():
-		return failf("%s is not a file; --kind %s takes one script", tilde(src), kind)
+		return failf("%s is not a file; --kind %s takes one file", tilde(src), kind)
+	case kind == "recipe" && !strings.HasSuffix(src, ".md"):
+		return failf("%s is not a .md file; a recipe is recipes/<name>.md", tilde(src))
 	case kind != "":
 		rel = filepath.Join(folder, filepath.Base(src))
 	case fi.IsDir():
@@ -584,6 +587,31 @@ func vaultHook(args []string) int {
 		file = filepath.Join(p.Cwd, file)
 	}
 	if _, err := vaultAt().relPath(file); err != nil {
+		// An edit to a built file goes back to its snippets and recipe now,
+		// so it syncs like an edit made in the vault. The file itself is
+		// left as the agent wrote it, so its next edit needs no re-read; the
+		// next build or sync rewrites it.
+		cfg, cerr := loadConfig()
+		if cerr != nil {
+			return 0
+		}
+		out, ok := cfg.buildOf(file)
+		if !ok {
+			return 0
+		}
+		v, err := openVault()
+		if err != nil {
+			return failf("%v", err)
+		}
+		if r := v.checkBuild(out, cfg.Builds[out]); r.State != "edited" {
+			if r.Problem != "" {
+				return failf("%s", buildLine(r))
+			}
+			return 0
+		}
+		if _, err := v.writeBack(out); err != nil {
+			return failf("%s: %v", tilde(out), err)
+		}
 		return 0
 	}
 	harness := os.Getenv("KENNEL_HARNESS")
@@ -598,7 +626,12 @@ func vaultHook(args []string) int {
 	if err != nil {
 		return failf("%v", err)
 	}
-	return vaultCommit(v, []string{"--session", session, "--harness", harness, file})
+	code := vaultCommit(v, []string{"--session", session, "--harness", harness, file})
+	// A snippet or recipe edit reaches this machine's built files at once.
+	if cfg, err := loadConfig(); err == nil && code == 0 {
+		v.buildsAfterSync(cfg)
+	}
+	return code
 }
 
 // relPath turns a file path, which may run through a link into the vault,

@@ -510,7 +510,7 @@ func vaultJoin(args []string) int {
 		return failf("joined %s, but %v", want, serr)
 	}
 	n := 0
-	for _, kind := range []string{"skills", "snippets", "hooks", "statuslines"} {
+	for _, kind := range itemKinds {
 		ents, _ := os.ReadDir(filepath.Join(v.dir, kind))
 		for _, e := range ents {
 			if !strings.HasPrefix(e.Name(), ".") {

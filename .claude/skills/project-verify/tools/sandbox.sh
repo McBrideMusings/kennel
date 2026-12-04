@@ -193,6 +193,25 @@ check "vault install links a hook into Claude's hooks" bash -c "$(declare -f onc
 check "vault install refuses a hook into codex with its compat cell" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; ! onc vault install hooks/guard.sh codex 2>'$S/c.err' && grep -q 'hook in codex: generates: ' '$S/c.err'"
 check "vault ls says where c links each item" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault ls | grep -A1 '^hooks/guard.sh  linked:' | grep -q '~/.claude/hooks/guard.sh  (claude)' && onc vault ls | grep -q '^skills/recomp  not linked'"
 check "this machine's sync brings the hook, never a link to it" bash -c "'$BIN' vault sync >/dev/null && test -f '$V/vault/hooks/guard.sh' && test ! -e '$S/.claude/hooks/guard.sh'"
+# Builds: a recipe made here builds a file on c after c's sync; c's edit to
+# its built file goes back to the snippet, reaches home, and this machine's
+# next sync rebuilds its own file with it. A hand-written file is never moved
+# by a sync, only by kennel build.
+printf '## Shared\nshared rule\n' > "$S/src-shared.md"
+printf '# machine\n@snippets/src-shared.md\nmachine text\n' > "$S/m.md"
+"$BIN" vault add "$S/src-shared.md" >/dev/null && "$BIN" vault add "$S/m.md" --kind recipe >/dev/null
+printf '\n[builds]\n"~/.claude/BUILT.md" = "recipes/m.md"\n' >> "$KENNEL_CONFIG_DIR/config.toml"
+check "kennel build writes the file from the recipe" bash -c "'$BIN' build | grep -qF 'wrote ~/.claude/BUILT.md from recipes/m.md' && grep -qx 'shared rule' '$S/.claude/BUILT.md' && grep -q '^<!-- kennel: snippets/src-shared.md sha256:' '$S/.claude/BUILT.md'"
+check "doctor passes the build" bash -c "cd '$S/Work' && '$BIN' doctor 2>/dev/null | grep -qF 'ok    ~/.claude/BUILT.md is built from recipes/m.md'"
+check "vault rm refuses a snippet a recipe includes" bash -c "rm '$S/src-shared.md' && '$BIN' vault rm snippets/src-shared.md 2>&1 | grep -q 'still used by' && test -f '$V/vault/snippets/src-shared.md'"
+"$BIN" vault sync >/dev/null 2>&1
+echo "c's own notes" > "$C/.claude/CLAUDE.md"
+printf '\n[builds]\n"~/.claude/CLAUDE.md" = "recipes/m.md"\n' >> "$C/.cfg/config.toml"
+check "c's sync leaves its hand-written file and doctor names it" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault sync >/dev/null 2>&1; grep -qx \"c's own notes\" '$C/.claude/CLAUDE.md' && cd '$C' && onc doctor 2>/dev/null | grep -qF 'FAIL  ~/.claude/CLAUDE.md is not a kennel build'"
+check "c's kennel build moves it to the Trash and builds" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc build | grep -qF 'moved ~/.claude/CLAUDE.md to ~/.Trash/' && grep -qx 'shared rule' '$C/.claude/CLAUDE.md' && grep -qx \"c's own notes\" '$C/.Trash/CLAUDE.md'"
+sed -i '' 's/^shared rule$/shared rule, edited on c/' "$C/.claude/CLAUDE.md"
+check "c's edit goes back to the snippet and reaches home" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc build | grep -qF 'back to snippets/src-shared.md' && for i in \$(seq 50); do git --git-dir='$HOMEGIT' show main:snippets/src-shared.md | grep -q 'edited on c' && exit 0; sleep 0.1; done; exit 1"
+check "this machine's sync rebuilds its file with c's edit" bash -c "'$BIN' vault sync >/dev/null 2>&1; grep -qx 'shared rule, edited on c' '$S/.claude/BUILT.md' && grep -qx 'machine text' '$S/.claude/BUILT.md'"
 # Removed items: this machine removes the hook c linked; c's sync, status and
 # doctor each name c's link and the unlink that keeps a copy.
 check "vault rm on this machine removes a hook only c links" bash -c "'$BIN' vault rm hooks/guard.sh >/dev/null && '$BIN' vault sync >/dev/null && ! git --git-dir='$HOMEGIT' ls-tree -r --name-only main | grep -qx hooks/guard.sh"

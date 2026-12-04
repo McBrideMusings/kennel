@@ -29,6 +29,11 @@ and hook scripts that syncs between machines. `kennel help` prints every command
   different one is refused. `kennel vault add <path>` moves a skill folder or snippet into the vault, and
   `--kind statusline|hook` a status line or hook script, and links
   it back. `kennel vault rm <item>` removes an item no link points at.
+- A file named in config.toml's `[builds]`, such as `~/.claude/CLAUDE.md`, is written by
+  `kennel build` from a vault recipe (`recipes/<name>.md`): its text lines as written, each
+  `@snippets/<name>.md` line replaced by that snippet. Edit the built file freely, keeping its
+  `<!-- kennel … -->` lines: the edit hook writes each changed part back to its snippet or
+  recipe, and every sync rebuilds the file. `kennel vault add <file> --kind recipe` files a recipe.
 - A skill that needs Python packages lists them in `requirements.txt` at its top and runs
   `~/.local/share/kennel/venvs/<skill>/bin/python`; kennel builds that venv with uv on every
   machine that links the skill. `kennel vault venv <skill>` prints its folder and whether it
@@ -62,8 +67,8 @@ and hook scripts that syncs between machines. `kennel help` prints every command
 
 - `kennel doctor` checks this machine against the config and changes nothing; `kennel doctor
   --fix` first creates what is missing: profile links, share links, kennel's hooks in
-  Claude's settings.json, Codex's hooks.json and pi's extension, and this skill in each
-  harness. It never moves or deletes anything. `kennel hook list` shows each Claude hook and
+  Claude's settings.json, Codex's hooks.json and pi's extension, this skill in each
+  harness, and each `[builds]` file. It never moves or deletes anything. `kennel hook list` shows each Claude hook and
   whether it reaches Codex and pi.
 - `[contexts.<name>]` in the config gives a `detect` shell command and a `text` or `file`;
   kennel's SessionStart hook injects the text into every Claude, Codex and pi session started
