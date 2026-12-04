@@ -22,6 +22,8 @@ and hook scripts that syncs between machines. `kennel help` prints every command
   or to another app; kennel leaves it alone, and so should you.
 - `kennel vault ls` lists the items, where this machine links each, and each recorded copy; `kennel vault log <item>` and
   `kennel vault show <item>@<rev>` read an item's history.
+- A skill holding `.claude-plugin/plugin.json` is also a Claude plugin (`<name>@skills-dir`),
+  its hooks in `hooks/hooks.json`; it syncs as a skill, and `kennel hook list` shows its hooks.
 - `kennel vault install <item> <claude|codex|pi> [--project <dir>]` links a skill, or a hook
   into Claude's hooks folder; an original with the vault's bytes goes to the Trash, a
   different one is refused. `kennel vault add <path>` moves a skill folder or snippet into the vault, and

@@ -11,14 +11,14 @@ description: "kennel: prove a change works on the real CLI — routing, expiry, 
    deletes its sandbox. Its vault cases hold the per-item model: only linked items sync, a
    joining machine links nothing and keeps its own folders, and a link to an item another
    machine removed shows in that sync, in `vault status` and in `kennel doctor`.
-3. `bash .claude/skills/project-verify/tools/hooks.sh` — runs this Mac's real hook scripts through
+3. `bash .claude/skills/project-verify/tools/hooks.sh` — runs this Mac's real hook scripts (their vault copies, wired or not) through
    `kennel hook codex|pi` (attribution deny, ask→deny, rewrite→deny, a two-file apply_patch,
    a pi deny), then `kennel doctor --fix` in a throwaway HOME seeded with copies of the real
    `~/.codex/hooks.json` and `~/.claude/settings.json`: opt-in off leaves Codex's hooks and
    pi's extensions alone, the kennel skill lands in all three skills folders, settings.json
    carries kennel's edit hook once with every other key unchanged, a second apply is byte-identical, and the herdr and github-owner entries survive; last it loads the
    generated pi extension with pi's own jiti and fires its handlers, and checks a hook's payload
-   carries the session id pi's `sessionManager` gives. Every line `PASS`.
+   carries the session id pi's `sessionManager` gives. Every line `PASS`, exit 0.
 4. `KENNEL_FISH=<fish binary> bash .claude/skills/project-verify/tools/shells.sh` — sources
    `kennel init bash` in `/bin/bash` (3.2) and Homebrew bash and `kennel init fish` in fish,
    cds into two routed directories (one home holding `'` and `\`) and out, and checks the
@@ -44,7 +44,8 @@ description: "kennel: prove a change works on the real CLI — routing, expiry, 
    - `kennel doctor` from `~/Work` exits 0, every line `ok`.
    - `kennel hook list` lists every wired Claude hook with its tag and where it goes; it
      exits 0 (1 means a script is unreadable or carries an unknown tag). `kennel doctor`'s
-     Setup section shows each file kennel writes as current.
+     Setup section shows each file kennel writes as current, and its Plugins section shows each
+   plugin in a Claude skills folder (`relay`) loaded as `<name>@skills-dir` in every Claude home.
    - `kennel which ~/Work/<any repo>` prints `profile work` and both work homes;
      `kennel which ~/Projects` prints `(no route)`.
    - `zsh -i -c 'cd ~/Work; echo $CODEX_HOME'` prints `~/.codex-work` expanded.

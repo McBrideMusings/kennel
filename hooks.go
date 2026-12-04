@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -153,6 +155,11 @@ type hookHandler struct {
 	Script  string // absolute path of the hook script it runs, "" when none
 	Tag     string
 	Problem string // an unreadable script or an unknown tag
+	// Plugin names the plugin whose hooks file holds it, PluginRoot that
+	// plugin's folder; all three "" for a settings.json handler.
+	Plugin     string
+	PluginRoot string
+	Source     string // the plugin file holding it: hooks/hooks.json, another hooks file, or plugin.json
 }
 
 type claudeSettings struct {
@@ -245,14 +252,21 @@ func claudeSettingsPath(cfg *Config) string {
 	return filepath.Join(toolBase(cfg, "claude"), "settings.json")
 }
 
-// readClaudeHooks lists every handler in Claude's settings.json, in file
-// order within each event, with its script's tag.
+// readClaudeHooks lists every handler Claude runs from its base home:
+// settings.json's, in file order within each event, then each plugin's in
+// its skills folder. A missing settings.json holds no handlers.
 func readClaudeHooks(cfg *Config) ([]hookHandler, error) {
+	var out []hookHandler
 	data, err := os.ReadFile(claudeSettingsPath(cfg))
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	return parseClaudeHooks(cfg, data)
+	if err == nil {
+		if out, err = parseClaudeHooks(cfg, data); err != nil {
+			return nil, err
+		}
+	}
+	return append(out, pluginHooks(claudeSkillsDir(cfg))...), nil
 }
 
 // parseClaudeHooks is readClaudeHooks over settings.json's bytes.
@@ -349,8 +363,20 @@ func (h hookHandler) shared(target string) bool {
 // wrapped is the command a target runs: the handler behind kennel's wrapper.
 // The handler's command runs through /bin/sh -c as one quoted word, so a
 // command carrying &&, | or ; stays wholly inside the wrapper.
+// A plugin's handler first exports the variables Claude sets for it.
 func (h hookHandler) wrapped(exe, target string) string {
-	return shellQuote(exe) + " hook " + target + " -- /bin/sh -c " + shellQuote(h.Command)
+	cmd := h.Command
+	if h.PluginRoot != "" {
+		cmd = "export CLAUDE_PLUGIN_ROOT=" + shellQuote(h.PluginRoot) + " CLAUDE_PLUGIN_DATA=" + shellQuote(pluginDataDir(h.PluginRoot, h.Plugin)) + "; " + cmd
+	}
+	return shellQuote(exe) + " hook " + target + " -- /bin/sh -c " + shellQuote(cmd)
+}
+
+// kennelWrapped reports whether a command is an entry kennel generated:
+// its own wrapper around a Claude handler.
+func kennelWrapped(command string) bool {
+	m := wrappedCommand.FindStringSubmatch(command)
+	return m != nil && isKennelBinary(m[1])
 }
 
 var editMatcher = regexp.MustCompile(`\b(Edit|Write|MultiEdit)\b`)
@@ -426,7 +452,7 @@ func codexHooksJSON(current []byte, handlers []hookHandler, dir, exe string) ([]
 					Command string `json:"command"`
 				}
 				json.Unmarshal(h, &c)
-				if !namesHooksDir(c.Command, dir) && !kennelOwn(c.Command) {
+				if !namesHooksDir(c.Command, dir) && !kennelOwn(c.Command) && !kennelWrapped(c.Command) {
 					keep = append(keep, h)
 				}
 			}
@@ -443,8 +469,9 @@ func codexHooksJSON(current []byte, handlers []hookHandler, dir, exe string) ([]
 	}
 
 	type key struct {
-		ev string
-		gi int
+		ev     string
+		plugin string
+		gi     int
 	}
 	var order []key
 	byGroup := map[key][]codexHandler{}
@@ -453,7 +480,7 @@ func codexHooksJSON(current []byte, handlers []hookHandler, dir, exe string) ([]
 		if !h.shared("codex") {
 			continue
 		}
-		k := key{h.Event, h.Group}
+		k := key{h.Event, h.Plugin, h.Group}
 		if _, ok := byGroup[k]; !ok {
 			order = append(order, k)
 			matchers[k] = h.Matcher

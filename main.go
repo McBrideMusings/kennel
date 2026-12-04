@@ -1047,6 +1047,9 @@ func doctorChecks(cfg *Config) *doctorReport {
 	r.section("Vault")
 	doctorVault(cfg, r)
 
+	r.section("Plugins")
+	doctorPlugins(cfg, r)
+
 	r.section("Routes")
 	lines, err := readRoutes()
 	if err != nil {

@@ -100,6 +100,7 @@ type hookEntry struct {
 	Tag       string `json:"tag,omitempty"`
 	File      string `json:"file"`
 	Generated bool   `json:"generated"` // kennel wrote it from Claude's hook list
+	Plugin    string `json:"plugin,omitempty"` // the Claude plugin whose hooks file holds it
 	Problem   string `json:"problem,omitempty"`
 }
 
@@ -617,6 +618,12 @@ func (sc *harnessScope) hooks(scope string) ([]hookEntry, error) {
 			}
 			out = append(out, hs...)
 		}
+		// Claude also runs the hooks of each plugin in the scope's skills folder.
+		if scope != "project" {
+			for _, h := range pluginHooks(sc.in(scope, "skills")) {
+				out = append(out, hookEntry{Event: h.Event, Matcher: h.Matcher, Command: h.Command, Script: h.Script, Tag: h.Tag, File: h.Source, Plugin: h.Plugin, Problem: h.Problem})
+			}
+		}
 	case "codex":
 		// Codex merges hooks.json and config.toml's [hooks] tables in each layer.
 		dir := sc.in(scope)
@@ -631,7 +638,7 @@ func (sc *harnessScope) hooks(scope string) ([]hookEntry, error) {
 				continue
 			}
 			for i := range hs {
-				hs[i].Generated = namesHooksDir(hs[i].Command, hooksDir(sc.cfg))
+				hs[i].Generated = namesHooksDir(hs[i].Command, hooksDir(sc.cfg)) || kennelWrapped(hs[i].Command)
 			}
 			out = append(out, hs...)
 		}
@@ -655,7 +662,7 @@ func (sc *harnessScope) hooks(scope string) ([]hookEntry, error) {
 			}
 			// kennel's extension runs Claude's shared handlers, read at pi's start.
 			handlers, err := readClaudeHooks(sc.cfg)
-			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err != nil {
 				problem(filepath.Join(toolBase(sc.cfg, "claude"), "settings.json"), err)
 				continue
 			}

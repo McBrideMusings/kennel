@@ -278,6 +278,11 @@ func vaultInstall(v *vault, args []string) int {
 	if err := requireSupport(kind, harness, Links); err != nil {
 		return failf("%v", err)
 	}
+	if kind == "skill" && isPlugin(filepath.Join(v.dir, rel)) {
+		if err := requireSupport("plugin", harness, Links); err != nil {
+			return failf("%v", err)
+		}
+	}
 	if kind == "statusline" {
 		return installStatusLine(v, rel, scope)
 	}

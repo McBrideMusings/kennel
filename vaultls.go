@@ -18,6 +18,8 @@ type vaultItem struct {
 	Files []string    `json:"files,omitempty"` // a skill's files, relative to Path
 	Links []vaultLink `json:"links"`           // this machine's links to it; null for a kind no harness links
 	Venv  *venvState  `json:"venv,omitempty"`  // a skill's venv, when it declares requirements.txt
+	// Plugin marks a skill holding .claude-plugin/plugin.json, which Claude loads as a plugin.
+	Plugin bool `json:"plugin,omitempty"`
 }
 
 // vaultCopyState is one [copied] record and whether the vault moved ahead of it.
@@ -84,6 +86,7 @@ func vaultLs(v *vault, args []string) int {
 				// one unreadable skill still lists, with no files, so the
 				// rest of the vault shows
 				it.Files, _ = listFiles(p)
+				it.Plugin = slices.Contains(it.Files, pluginManifest)
 				if data, ok, _ := v.requirementsOf(e.Name()); ok {
 					st := venvOf(e.Name(), data)
 					it.Venv = &st
@@ -117,13 +120,17 @@ func vaultLs(v *vault, args []string) int {
 		return printJSON(l)
 	}
 	for _, it := range slices.Concat(l.Skills, l.Snippets, l.Hooks, l.Statuslines) {
+		label := it.Item
+		if it.Plugin {
+			label += "  (plugin)"
+		}
 		switch {
 		case it.Links == nil:
-			fmt.Println(it.Item)
+			fmt.Println(label)
 		case len(it.Links) == 0:
-			fmt.Printf("%s  not linked\n", it.Item)
+			fmt.Printf("%s  not linked\n", label)
 		default:
-			fmt.Printf("%s  linked:\n", it.Item)
+			fmt.Printf("%s  linked:\n", label)
 			for _, lk := range it.Links {
 				where := strings.Join(lk.Harnesses, ", ")
 				if lk.Project != "" {

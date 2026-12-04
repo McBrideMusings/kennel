@@ -1,25 +1,28 @@
 #!/usr/bin/env bash
-# Drives the hook wrapper over this Mac's real Claude hook scripts and checks apply in a
-# throwaway HOME seeded with copies of the real hooks.json and settings.json. Real files are only read.
+# Drives the hook wrapper over this Mac's real Claude hook scripts (from the kennel vault, linked
+# into ~/.claude/hooks or not) and checks apply in a throwaway HOME seeded with copies of the real
+# hooks.json and settings.json. Real files are only read. Exits 1 when any case fails.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd); B=$(mktemp -d); trap 'rm -rf "$B"' EXIT; K=$B/kennel; (cd "$REPO" && go build -o "$K" .) || { echo "FAIL build"; exit 1; }
 H=$HOME
+VH=$H/.local/share/kennel/vault/hooks
+fails=0
 pass() { echo "PASS $*"; }
-fail() { echo "FAIL $*"; }
+fail() { echo "FAIL $*"; fails=$((fails + 1)); }
 
 echo "== 1. no-ai-attribution under a Codex PreToolUse payload (real script, real config)"
 p=$(jq -nc --arg cwd "$H/Projects/kennel" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$cwd,session_id:"x",turn_id:"t",tool_input:{command:"git commit -m \"fix it\n\nCo-Authored-By: Claude <noreply@anthropic.com>\""}}')
-out=$(printf '%s' "$p" | "$K" hook codex -- bash "$H/.claude/hooks/no-ai-attribution.sh"); rc=$?
+out=$(printf '%s' "$p" | "$K" hook codex -- bash "$VH/no-ai-attribution.sh"); rc=$?
 echo "$out" | head -c 300; echo; echo "exit $rc"
 echo "$out" | jq -e '.hookSpecificOutput.permissionDecision=="deny"' >/dev/null && pass "attribution denied" || fail "attribution not denied"
 p2=$(jq -nc --arg cwd "$H/Projects/kennel" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$cwd,tool_input:{command:"git commit -m \"fix it\""}}')
-out=$(printf '%s' "$p2" | "$K" hook codex -- bash "$H/.claude/hooks/no-ai-attribution.sh")
+out=$(printf '%s' "$p2" | "$K" hook codex -- bash "$VH/no-ai-attribution.sh")
 [ -z "$out" ] && pass "clean commit passes (empty output)" || fail "clean commit got: $out"
 
 echo "== 2. real ask hook under Codex becomes deny"
 p=$(jq -nc --arg cwd "$H/Projects/kennel" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$cwd,tool_input:{command:"npm install left-pad"}}')
-raw=$(printf '%s' "$p" | bash "$H/.claude/hooks/new-dependency-ask.sh")
-out=$(printf '%s' "$p" | "$K" hook codex -- bash "$H/.claude/hooks/new-dependency-ask.sh")
+raw=$(printf '%s' "$p" | bash "$VH/new-dependency-ask.sh")
+out=$(printf '%s' "$p" | "$K" hook codex -- bash "$VH/new-dependency-ask.sh")
 echo "raw:     $(echo "$raw" | jq -c .hookSpecificOutput 2>/dev/null)"
 echo "wrapped: $(echo "$out" | jq -c .hookSpecificOutput 2>/dev/null)"
 [ "$(echo "$raw" | jq -r .hookSpecificOutput.permissionDecisionReason)" = "$(echo "$out" | jq -r .hookSpecificOutput.permissionDecisionReason)" ] && \
@@ -27,20 +30,20 @@ echo "wrapped: $(echo "$out" | jq -c .hookSpecificOutput 2>/dev/null)"
 
 echo "== 3. rewrite hook under Codex becomes deny naming the rewrite"
 p=$(jq -nc --arg cwd "$H/Projects/kennel" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$cwd,tool_input:{command:"cd /tmp && ls"}}')
-out=$(printf '%s' "$p" | "$K" hook codex -- bash "$H/.claude/hooks/no-escaping-cd-guard.sh")
+out=$(printf '%s' "$p" | "$K" hook codex -- bash "$VH/no-escaping-cd-guard.sh")
 echo "$out" | jq -c .hookSpecificOutput
 echo "$out" | jq -e '.hookSpecificOutput.permissionDecision=="deny" and (.hookSpecificOutput.updatedInput==null)' >/dev/null && pass "rewrite -> deny" || fail "rewrite"
 
 echo "== 4. apply_patch over two files with the real admin-skill-pointer (adapter)"
 patch=$'*** Begin Patch\n*** Update File: README.md\n@@\n-a\n+b\n*** Update File: admin.toml\n@@\n-a\n+b\n*** End Patch\n'
 p=$(jq -nc --arg cwd "$H/Projects/kennel" --arg c "$patch" '{hook_event_name:"PreToolUse",tool_name:"apply_patch",cwd:$cwd,tool_input:{command:$c}}')
-out=$(printf '%s' "$p" | "$K" hook codex -- bash "$H/.claude/hooks/admin-skill-pointer.sh")
+out=$(printf '%s' "$p" | "$K" hook codex -- bash "$VH/admin-skill-pointer.sh")
 echo "$out" | jq -c .hookSpecificOutput
 echo "$out" | grep -q 'admin.toml' && pass "second file of the patch reached the path hook" || fail "patch split"
 
 echo "== 5. pi: bash payload through the real no-brace-refspec guard"
 p=$(jq -nc --arg cwd "$H/Projects/kennel" '{hook_event_name:"PreToolUse",tool_name:"bash",cwd:$cwd,tool_input:{command:"git log @{u}"}}')
-out=$(printf '%s' "$p" | "$K" hook pi -- bash "$H/.claude/hooks/no-brace-refspec-guard.sh")
+out=$(printf '%s' "$p" | "$K" hook pi -- bash "$VH/no-brace-refspec-guard.sh")
 echo "$out" | head -c 200; echo
 echo "$out" | jq -e '.decision=="deny"' >/dev/null && pass "pi deny" || fail "pi deny"
 
@@ -90,8 +93,8 @@ NM=$H/.pi/agent/install/current-version; NM=$H/.pi/agent/install/releases/$(cat 
 S=$(mktemp -d); mkdir -p "$S/.claude" "$S/.cfg"; cp "$H/.claude/settings.json" "$S/.claude/"; ln -s "$H/.claude/hooks" "$S/.claude/hooks"
 printf '[tools.claude]\nbase="~/.claude"\nshared=[]\n[hooks]\npi=true\n' > "$S/.cfg/config.toml"
 HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" doctor --fix >/dev/null 2>&1
-out=$(PI_NM=$NM node "$(dirname "$0")/pi-harness.mjs" "$S/.pi/agent/extensions/kennel-hooks.ts" 2>&1); echo "$out"
-echo "$out" | grep -q '^brace refspec -> {"block":true' && echo "$out" | grep -q '^ls -> undefined' && pass "pi extension blocks a guarded call and passes ls" || fail "pi extension"
+out=$(HOME=$S KENNEL_CONFIG_DIR=$S/.cfg PI_NM=$NM node "$(dirname "$0")/pi-harness.mjs" "$S/.pi/agent/extensions/kennel-hooks.ts" 2>&1); echo "$out"
+echo "$out" | grep -q '^broad kill -> {"block":true' && echo "$out" | grep -q '^ls -> undefined' && pass "pi extension blocks a guarded call and passes ls" || fail "pi extension"
 out=$(KENNEL_CONFIG_DIR=/nonexistent PI_NM=$NM node "$(dirname "$0")/pi-harness.mjs" "$S/.pi/agent/extensions/kennel-hooks.ts" 2>&1)
 echo "$out" | grep -q '^ls -> {"block":true' && pass "pi extension blocks every call when the list fails" || fail "pi fail-closed"
 rm -rf "$S"
@@ -106,3 +109,4 @@ HOME=$S KENNEL_CONFIG_DIR=$S/.cfg PI_CWD=$S/work PI_NM=$NM node "$(dirname "$0")
 ids=$(jq -rs 'map("\(.hook_event_name) \(.session_id)") | join(", ")' "$S/payloads.jsonl" 2>&1); echo "payloads: $ids"
 [ "$ids" = "PreToolUse 019a-pi-harness, PreToolUse 019a-pi-harness, PreToolUse 019a-pi-harness, PostToolUse 019a-pi-harness" ] && pass "every pi payload carries the session id" || fail "pi payload session id"
 rm -rf "$S"
+[ "$fails" = 0 ] || { echo "$fails case(s) FAILED"; exit 1; }

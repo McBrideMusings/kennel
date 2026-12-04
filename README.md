@@ -138,7 +138,7 @@ link goes is reported as blocked and left alone. Profile homes need nothing extr
 
 `kennel doctor` checks this machine against the config and changes nothing: the config, each
 profile home's shared links, each share link, the files kennel writes into each harness (its
-setup), the vault, the routes and this shell's variables. It exits 1 on any problem and names
+setup), the vault, each Claude plugin, the routes and this shell's variables. It exits 1 on any problem and names
 the fix; `--json` prints the same report for scripts.
 
 `kennel doctor --fix` first makes every safe create the checks ask for: each profile home and
@@ -202,9 +202,30 @@ tag; a script with none is claude-only:
 
 Every `kennel hook` command but `hook list` is called by a hook file, never typed.
 
+### Plugins
+
+A skill folder in `<claude base>/skills/` holding `.claude-plugin/plugin.json` is a Claude Code
+plugin: Claude loads it as `<name>@skills-dir`, with the hooks in its `hooks/hooks.json` and
+in plugin.json's `hooks` field. The vault keeps and links it as a skill, so it syncs like any
+other, and `vault ls` marks it `(plugin)`. Its hooks join Claude's hook list after
+settings.json's: `hook list` names each by its plugin, and a tagged script in the plugin goes
+to Codex and pi like one in `<claude base>/hooks/`. The script is found under any spelling of
+the root: `${CLAUDE_PLUGIN_ROOT}/`, `"${CLAUDE_PLUGIN_ROOT}"/` or `$CLAUDE_PLUGIN_ROOT/`. Codex
+and pi set neither `CLAUDE_PLUGIN_ROOT` nor `CLAUDE_PLUGIN_DATA`, so the generated command
+exports both before it runs the hook: the plugin's folder, and
+`<claude base>/plugins/data/<name>-skills-dir`. A plugin's commands, agents, `.mcp.json` and
+`bin/` reach only Claude.
+
+`kennel doctor`'s Plugins section runs `claude plugin validate` on each plugin in every Claude
+home's skills folder, in a throwaway `CLAUDE_CONFIG_DIR` since `claude` writes `.claude.json`
+into the home it starts in, and reads that home's `settings.json`: a `skills-dir` plugin runs
+unless its `enabledPlugins` entry is `false`. Without `claude` on `PATH` it skips the validation
+and says so.
+
 In Codex's `hooks.json`, `doctor --fix` replaces only handlers whose command points into Claude's
-hooks directory or runs kennel's own vault commands; every other tool's group stays where it was, and generated groups follow
-in `settings.json` order. Codex skips a new or changed entry until it is trusted in `/hooks`,
+hooks directory, runs kennel's own vault commands, or is a `kennel hook codex` wrapper it
+generated; every other tool's group stays where it was, and generated groups follow
+in `settings.json` order, then each plugin's. Codex skips a new or changed entry until it is trusted in `/hooks`,
 and keys trust by file, event, group index and handler index, so the first fix asks for
 trust once and an unchanged one rewrites nothing.
 
@@ -293,7 +314,7 @@ drops it. `vault status` and `kennel doctor` keep listing the link until one of 
 | `kennel vault copy <item> <path>` | writes the item's files to `<path>` (inside it when it is a folder) and records `"<path>" = "vault:<item>@<sha>"` in config.toml's `[copied]` table, changing no other line |
 | `kennel vault update <path>` | rewrites a recorded copy to the item's last commit and its `[copied]` sha; refuses a copy whose files differ from the commit it records |
 | `kennel vault unlink <path>` | replaces a link to a vault item with the item's files at its last commit and records it in `[copied]`, so it updates like a copy; a link to an item home removed gets the files from before the removal |
-| `kennel vault ls [--json]` | the vault's skills, snippets, hooks and status lines, each with the links to it on this machine: path, the harnesses that read that folder, and the project for a project link (`not linked` when none); and each `[copied]` copy with the item's last commit; a copy the vault moved ahead of names its `update` command; a skill with `requirements.txt` shows its venv folder and state |
+| `kennel vault ls [--json]` | the vault's skills, snippets, hooks and status lines (a skill that is a Claude plugin marked `(plugin)`), each with the links to it on this machine: path, the harnesses that read that folder, and the project for a project link (`not linked` when none); and each `[copied]` copy with the item's last commit; a copy the vault moved ahead of names its `update` command; a skill with `requirements.txt` shows its venv folder and state |
 | `kennel vault venv <skill>` | the skill's venv folder and its state: `current`, `missing`, `stale` (`requirements.txt` changed since the build), `failed` (the last build from this `requirements.txt` failed) or `unmanaged` (a folder kennel did not build is there) |
 | `kennel vault venv --build` | builds every venv a linked skill needs that is not current, retrying a failed one, and removes the venvs of skills the vault no longer holds; uv's last line names a failure. Neither `venv` command syncs first |
 | `kennel vault sync` | merges with `[vault] home` and pushes; prints each conflict copy |
@@ -429,7 +450,7 @@ written.
 
 ## Compatibility
 
-`kennel compat` prints what kennel does with each syncable element (skills, snippets, hook
+`kennel compat` prints what kennel does with each syncable element (skills, plugins, snippets, hook
 scripts, status lines, guidance, permissions, MCP servers, the kennel skill) in Claude, Codex
 and pi: `links`, `generates`, `reads only` or `unsupported`, each with its reason;
 `kennel compat --json` prints the same table as JSON. The table follows how each harness
@@ -443,7 +464,7 @@ works, so no config changes it. A command asked to do what a cell does not allow
 | `kennel which [dir]` | the profile a directory gets (each tool's, when they differ) and each tool's home |
 | `kennel default` | each tool's profile for folders with no route of their own, and when it ends |
 | `kennel homes <tool>` | each profile's home for one tool, tab-separated, for scripts |
-| `kennel doctor [--fix] [--json]` | config, every shared symlink, every share link, whether kennel's hook files are current, the vault (home and commits ahead and behind, each conflict copy and each link to a removed item, with its fix; read without the network or a sync), ignored routes, and whether this shell's variables match the route for `$PWD`; exits 1 on any problem |
+| `kennel doctor [--fix] [--json]` | config, every shared symlink, every share link, whether kennel's hook files are current, the vault (home and commits ahead and behind, each conflict copy and each link to a removed item, with its fix; read without the network or a sync), each Claude plugin (`claude plugin validate` and its `enabledPlugins` entry), ignored routes, and whether this shell's variables match the route for `$PWD`; exits 1 on any problem |
 
 Every change kennel makes on disk (route edits, expiry drops, homes and links it
 creates) is logged with a timestamp to `~/.local/state/kennel/kennel.log`. The share links

@@ -270,6 +270,7 @@ func planSetup(cfg *Config, exe string) ([]setupOutput, []hookHandler, error) {
 		if handlers, err = parseClaudeHooks(cfg, want); err != nil {
 			return nil, nil, err
 		}
+		handlers = append(handlers, pluginHooks(claudeSkillsDir(cfg))...)
 	}
 	if cfg.writesHooks("codex") {
 		var codex []hookHandler
@@ -371,7 +372,7 @@ func hookList(cfg *Config, target string) int {
 		return failf("%v", err)
 	}
 	handlers, err := readClaudeHooks(cfg)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
 		return failf("%v", err)
 	}
 	type item struct {
@@ -400,7 +401,12 @@ func printHookTable(cfg *Config, handlers []hookHandler) int {
 	fmt.Printf("Claude hooks (%s)\n", tilde(claudeSettingsPath(cfg)))
 	for _, h := range handlers {
 		name := filepath.Base(h.Script)
-		if h.Script == "" {
+		switch {
+		case h.Plugin != "" && h.Script != "":
+			name = "plugin " + h.Plugin + ": " + name
+		case h.Plugin != "":
+			name = "plugin " + h.Plugin + ": " + trunc(h.Command, 24)
+		case h.Script == "":
 			if !kennelOwn(h.Command) {
 				continue
 			}
