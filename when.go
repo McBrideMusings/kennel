@@ -14,20 +14,14 @@ var (
 	durationShape = regexp.MustCompile(`^(\d+[a-z])+$`)
 )
 
-const whenHelp = "a duration, units y m w d h m s largest first (1d, 3h30m, 1w2d, 1y6m; a lone m is minutes), a last day, 2026-08-15, or billing: the next billing date of the account each tool leaves"
-
-// billingWord is the one word --until takes: it names a moment read from a
-// login file, which no phrase grammar could compute.
-const billingWord = "billing"
-
-func isBilling(w string) bool { return strings.EqualFold(strings.TrimSpace(w), billingWord) }
+const whenHelp = "a duration, units y m w d h m s largest first (1d, 3h30m, 1w2d, 1y6m; a lone m is minutes), or a last day: 2026-08-15 or a weekday, wed"
 
 // durationOrder ranks the units largest first; "mo" and "min" are the two
 // readings of m.
 var durationOrder = map[string]int{"y": 0, "mo": 1, "w": 2, "d": 3, "h": 4, "min": 5, "s": 6}
 
-// parseWhen turns a duration or a YYYY-MM-DD last day into the moment a
-// route stops applying.
+// parseWhen turns a duration or a last day (YYYY-MM-DD or a weekday) into the
+// moment a route stops applying.
 func parseWhen(phrase string, now time.Time) (time.Time, error) {
 	w := strings.Join(strings.Fields(strings.ToLower(phrase)), "")
 	if w == "" {
@@ -35,6 +29,11 @@ func parseWhen(phrase string, now time.Time) (time.Time, error) {
 	}
 	if literalDate.MatchString(w) {
 		return parseLastDay(w, now)
+	}
+	if day, ok := weekday(w); ok {
+		ahead := (int(day) - int(now.Weekday()) + 7) % 7
+		y, m, d := now.AddDate(0, 0, ahead).Date()
+		return time.Date(y, m, d+1, 0, 0, 0, 0, now.Location()), nil
 	}
 	return parseDuration(w, now)
 }
@@ -50,6 +49,20 @@ func parseLastDay(w string, now time.Time) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("%s has already ended", w)
 	}
 	return end, nil
+}
+
+// weekday reads a day's name, whole or cut to three or more letters (wed,
+// thurs, wednesday). As a last day it is today or the next one after.
+func weekday(w string) (time.Weekday, bool) {
+	if len(w) < 3 {
+		return 0, false
+	}
+	for d := time.Sunday; d <= time.Saturday; d++ {
+		if strings.HasPrefix(strings.ToLower(d.String()), w) {
+			return d, true
+		}
+	}
+	return 0, false
 }
 
 // parseDuration reads NyNmNwNdNhNmNs with any unit left out. An m is months

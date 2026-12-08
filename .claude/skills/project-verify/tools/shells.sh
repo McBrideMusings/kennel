@@ -25,8 +25,8 @@ claude = "~/.claude-work"
 [profiles.odd]
 claude = "~/it's a \\ home"
 EOF
-"$BIN" route add "$S/Work" work --permanent >/dev/null
-"$BIN" route add "$S/Work/it's here" odd --permanent >/dev/null
+"$BIN" use work "$S/Work" --permanent >/dev/null
+"$BIN" use odd "$S/Work/it's here" --permanent >/dev/null
 fails=0 skips=0
 expect() { # expect <name> <file> <wanted output>
   if [ "$(cat "$2")" = "$3" ]; then echo "PASS $1"; else
@@ -96,9 +96,9 @@ echo \"own cd: \${CLAUDE_CONFIG_DIR-unset}\""
 own cd: $S/.claude-work"
   ibash "$b" "$S/o" "$init
 cd \"$S\"
-kennel route add \"$S\" work >/dev/null
-echo \"after route add: \${CLAUDE_CONFIG_DIR-unset}\""
-  expect "bash $v kennel wrapper applies a new route at once" "$S/o" "after route add: $S/.claude-work"
+kennel use work \"$S\" >/dev/null
+echo \"after use: \${CLAUDE_CONFIG_DIR-unset}\""
+  expect "bash $v kennel wrapper applies a new route at once" "$S/o" "after use: $S/.claude-work"
   "$BIN" route rm "$S" >/dev/null
 done
 if [ $arrays -eq 0 ]; then
@@ -128,10 +128,10 @@ set -q CLAUDE_CONFIG_DIR; and echo \"in HOME: \$CLAUDE_CONFIG_DIR\"; or echo 'in
   "$FISH" --no-config -c "
 '$BIN' init fish | source
 cd '$S'
-kennel route add '$S' work >/dev/null
-echo \"after route add: \$CLAUDE_CONFIG_DIR\"
+kennel use work '$S' >/dev/null
+echo \"after use: \$CLAUDE_CONFIG_DIR\"
 " > "$out" 2>&1
-  expect "fish kennel wrapper applies a new route at once ($v)" "$out" "after route add: $S/.claude-work"
+  expect "fish kennel wrapper applies a new route at once ($v)" "$out" "after use: $S/.claude-work"
 fi
 
 [ $fails -eq 0 ] || exit 1

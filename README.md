@@ -441,38 +441,27 @@ To add it to Claude Desktop, put this in
 kennel use work                         # this repo (or folder), every tool, for 1d
 kennel use personal codex --until 3h    # only Codex, for three hours; Claude keeps work
 kennel use work --until 2026-12-05      # through the end of that day
-kennel use work --until billing         # until the account each tool leaves renews
-kennel default work                     # every folder with no route of its own, for 1d
-kennel default work --permanent
-kennel default                          # show it
-kennel route add ~/Work work --permanent
-kennel route add ~/Projects/client-x work claude --until 1w
+kennel use work --until wed             # through the end of the coming Wednesday
+kennel use work / --permanent           # every folder with no route of its own
+kennel use work ~/Work --permanent      # a path; it starts with /, ~ or .
+kennel use work ~/Projects/client-x claude --until 1w
 kennel route rm ~/Projects/client-x
 kennel route list
 ```
 
-`use`, `default`, `route add`, `route rm` and `route prune` print one line per tool, whether the routes file holds the
+`use`, `route rm` and `route prune` print one line per tool, whether the routes file holds the
 change as one row or several.
 
-`kennel default` writes a row on `/`, which matches every folder, so any longer route
-still wins; `kennel route rm /` removes it.
+A row on `/` matches every folder, so any longer route still wins; `kennel route rm /`
+removes it.
 
 `--until` takes a duration, units `y m w d h m s` largest first with any left out (`1d`,
-`3h30m`, `1w2d`, `1y6m`, `90s`), a last day, `2026-08-15`, or `billing`. An `m` is months when
+`3h30m`, `1w2d`, `1y6m`, `90s`), or a last day: a date, `2026-08-15`, or a weekday, `wed`
+(three letters or more), which is today or the next one after. An `m` is months when
 a `w`, `d`, `h` or `m` follows it or it ends the duration right after a `y`; otherwise
 minutes, so a lone `5m` is five minutes. With neither `--until` nor `--permanent` a row lasts
 `1d`, and every write prints its end time. A new row replaces an older one at its path only
 when it routes every tool the older one does for at least as long.
-
-`--until billing` ends each tool's switch at the next monthly billing date of the account it
-is leaving: the profile the path routes that tool to now, or its base home when none does.
-kennel reads Claude's from `oauthAccount.subscriptionCreatedAt` in that home's
-`.claude.json` (`~/.claude.json` for the base home) and Codex's from
-`chatgpt_subscription_active_until` in the `id_token` in that home's `auth.json`. It
-assumes monthly billing: each date rolls forward a month at a time to the first one after
-now, held to the month's last day in a shorter month. Tools whose dates differ get one row
-each. A tool with no such file or field, or any other tool, is refused by name and nothing is
-written.
 
 ## Compatibility
 
@@ -488,7 +477,6 @@ works, so no config changes it. A command asked to do what a cell does not allow
 | Command | Prints |
 | --- | --- |
 | `kennel which [dir]` | the profile a directory gets (each tool's, when they differ) and each tool's home |
-| `kennel default` | each tool's profile for folders with no route of their own, and when it ends |
 | `kennel homes <tool>` | each profile's home for one tool, tab-separated, for scripts |
 | `kennel doctor [--fix] [--json]` | config, every shared symlink, every share link, whether kennel's hook files are current, the vault (home and commits ahead and behind, each conflict copy and each link to a removed item, with its fix; read without the network or a sync), each Claude plugin (`claude plugin validate` and its `enabledPlugins` entry), ignored routes, and whether this shell's variables match the route for `$PWD`; exits 1 on any problem |
 

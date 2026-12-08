@@ -6,7 +6,7 @@ import (
 )
 
 // An expiry read wrong keeps a route on the wrong account or drops it early,
-// so this pins every unit, both readings of m, a last day, and each refusal.
+// so this pins every unit, both readings of m, both last days, and each refusal.
 func TestParseWhen(t *testing.T) {
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	for in, want := range map[string]time.Time{
@@ -23,13 +23,17 @@ func TestParseWhen(t *testing.T) {
 		"1D 2H":      now.Add(26 * time.Hour),
 		"2026-11-25": time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC),
 		"2026-11-20": time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC),
+		"wed":        time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC), // now is a Friday
+		"Thursday":   time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC),
+		"fri":        time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC), // today, through its end
+		"sat":        time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),
 	} {
 		got, err := parseWhen(in, now)
 		if err != nil || !got.Equal(want) {
 			t.Errorf("parseWhen(%q) = %v, %v; want %v", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "eow", "tomorrow", "next fri", "1h1d", "1d1d", "0d", "3", "d", "1x", "2 weeks", "2026-02-30", "2026-11-19"} {
+	for _, in := range []string{"", "eow", "tomorrow", "next fri", "we", "wedx", "billing", "1h1d", "1d1d", "0d", "3", "d", "1x", "2 weeks", "2026-02-30", "2026-11-19"} {
 		if got, err := parseWhen(in, now); err == nil {
 			t.Errorf("parseWhen(%q) = %v, want an error", in, got)
 		}

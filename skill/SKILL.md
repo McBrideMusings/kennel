@@ -68,10 +68,9 @@ and hook scripts that syncs between machines. `kennel help` prints every command
 
 ## Routes and profiles
 
-- `kennel use <profile> [tool...]` routes the current folder's repo for a day, or
-  `--until <when>` (`3h`, `2026-12-24`, `billing`: the next billing date of the account each
-  tool leaves) or `--permanent`. `kennel default <profile>` takes the same flags and routes
-  every folder with no route of its own; bare `kennel default` shows it. `kennel which [dir]`
+- `kennel use <profile> [<path>] [tool...]` routes a path, or the current folder's repo, for a
+  day, or `--until <when>` (`3h`, `2026-12-24`, `wed`) or `--permanent`. The path `/` routes
+  every folder with no route of its own. `kennel which [dir]`
   prints the profile and homes a folder gets. The shell hook applies it on every `cd`.
 - `kennel harness show <skills|guidance|permissions|hooks|mcp> [--scope global|<dir>]
   [--harness claude|codex|pi]` prints what one harness gets in a scope.

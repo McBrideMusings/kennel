@@ -21,10 +21,9 @@ const usage = `kennel — route directories to coding-agent profiles
   kennel which                             the profile and homes this folder gets, and why
   kennel doctor --fix                      create what config asks for, then check everything
 
-  kennel use <profile> [tool...] [--until <when> | --permanent]
-                                           route this folder's repo (until 1d unless told)
-  kennel default [<profile> ...]           the profile for folders with no route of their own
-  kennel route list|add|rm|prune           manage routes
+  kennel use <profile> [<path>] [tool...] [--until <when> | --permanent]
+                                           route a path, or this folder's repo (until 1d unless told)
+  kennel route list|rm|prune               list and delete routes
   kennel which [dir]                       the profile and homes a directory gets
   kennel doctor [--fix] [--json]           check, or fix then check, this machine against the config
   kennel share add|rm|undo|prune           cross-tool links in [shares]
@@ -40,13 +39,11 @@ const usage = `kennel — route directories to coding-agent profiles
 
 const usageAll = `kennel — every command
 
-  kennel use <profile> [tool...] [--until <when> | --permanent]
-                                           route this folder's repo, or the folder (until 1d unless told)
-  kennel default [<profile> [tool...] [--until <when> | --permanent]]
-                                           show or set the profile for every folder with no route (until 1d unless told)
+  kennel use <profile> [<path>] [tool...] [--until <when> | --permanent]
+                                           route a path, or this folder's repo or the folder
+                                           (until 1d unless told); the path / is every folder
+                                           with no route of its own
   kennel route list                        routes and profiles
-  kennel route add <path> <profile> [tool...] [--until <when> | --permanent]
-                                           route a directory (until 1d unless told)
   kennel route rm <path>                   delete a directory's route
   kennel route prune                       delete expired routes now
   kennel which [dir]                       the profile and homes a directory gets
@@ -208,8 +205,6 @@ func run(args []string) int {
 		return cmdRoute(cfg, args[1:])
 	case "use":
 		return cmdUse(cfg, args[1:])
-	case "default":
-		return cmdDefault(cfg, args[1:])
 	case "homes":
 		if len(args) != 2 {
 			return failf("usage: kennel homes <tool>")
@@ -243,7 +238,7 @@ func run(args []string) int {
 }
 
 // commands are the top-level words run accepts, for typo suggestions.
-var commands = []string{"use", "default", "route", "which", "homes", "doctor", "share", "vault",
+var commands = []string{"use", "route", "which", "homes", "doctor", "share", "vault",
 	"context", "harness", "file", "compat", "init", "help", "env", "hook", "mcp", "link", "setup", "build"}
 
 // unknownCommand names the nearest command and runs nothing.
@@ -446,8 +441,6 @@ func cmdRoute(cfg *Config, args []string) int {
 	switch sub {
 	case "list", "ls":
 		return routeList(cfg)
-	case "add":
-		return routeAdd(cfg, args)
 	case "rm", "remove":
 		if len(args) != 1 {
 			return failf("usage: kennel route rm <path>")
@@ -468,7 +461,7 @@ func cmdRoute(cfg *Config, args []string) int {
 		}
 		return 0
 	}
-	return failf("unknown route command %q (list, add, rm, prune)", sub)
+	return failf("unknown route command %q (list, rm, prune; `kennel use` adds one)", sub)
 }
 
 func routeList(cfg *Config) int {
@@ -538,18 +531,20 @@ func unknownTools(cfg *Config, l routeLine) []string {
 	return out
 }
 
-// routeArgs is what use, default and route add read after their path: the
-// profile, the tools the row routes, and how long it lasts.
+// routeArgs is what use reads: the profile, the path when one is given, the
+// tools the row routes, and how long it lasts.
 type routeArgs struct {
 	profile   string
+	path      string
 	tools     []string
 	until     string
 	permanent bool
 }
 
-// parseRouteArgs reads `<profile> [tool...] [--until <when> | --permanent]`.
-// A word that is not a tool is refused, with the --until form when it reads
-// as an end time.
+// parseRouteArgs reads `<profile> [<path>] [tool...] [--until <when> |
+// --permanent]`. A path starts with /, ~ or . so no tool name reads as one. A
+// word that is not a tool is refused, with the --until form when it reads as
+// an end time, or the ./ form when it names a folder here.
 func parseRouteArgs(cfg *Config, args []string) (routeArgs, error) {
 	var r routeArgs
 	var pos []string
@@ -582,7 +577,14 @@ func parseRouteArgs(cfg *Config, args []string) (routeArgs, error) {
 	if _, ok := cfg.Profiles[r.profile]; !ok {
 		return r, fmt.Errorf("no [profiles.%s] in %s (profiles: %s)", r.profile, cfg.Path, strings.Join(cfg.profileNames(), ", "))
 	}
-	for _, a := range pos[1:] {
+	rest := pos[1:]
+	if len(rest) > 0 && isPathArg(rest[0]) {
+		r.path, rest = rest[0], rest[1:]
+	}
+	for _, a := range rest {
+		if isPathArg(a) {
+			return r, fmt.Errorf("put the path right after the profile, and give it once")
+		}
 		if _, ok := cfg.Tools[a]; ok {
 			if !slices.Contains(r.tools, a) {
 				r.tools = append(r.tools, a)
@@ -592,8 +594,11 @@ func parseRouteArgs(cfg *Config, args []string) (routeArgs, error) {
 		if strings.EqualFold(a, "until") {
 			return r, fmt.Errorf("give an end time with --until <when>: %s", whenHelp)
 		}
-		if _, err := parseWhen(a, clock()); err == nil || isBilling(a) {
+		if _, err := parseWhen(a, clock()); err == nil {
 			return r, fmt.Errorf("%q is not a tool; give an end time with --until %s", a, a)
+		}
+		if fi, err := os.Stat(a); err == nil && fi.IsDir() {
+			return r, fmt.Errorf("%q is not a tool; to route that folder, write ./%s", a, a)
 		}
 		return r, fmt.Errorf("%q is not a tool (tools: %s)", a, strings.Join(cfg.toolNames(), ", "))
 	}
@@ -603,66 +608,29 @@ func parseRouteArgs(cfg *Config, args []string) (routeArgs, error) {
 	return r, nil
 }
 
-// cmdUse routes the folder kennel would match from here: the main repo's
-// root inside a repo or linked worktree, else the folder itself.
+func isPathArg(a string) bool { return a == "." || a == "~" || strings.HasPrefix(a, "/") || strings.HasPrefix(a, "~/") || strings.HasPrefix(a, "./") || strings.HasPrefix(a, "../") || a == ".." }
+
+// cmdUse routes a path, or with none the folder kennel would match from here:
+// the main repo's root inside a repo or linked worktree, else the folder itself.
 func cmdUse(cfg *Config, args []string) int {
 	r, err := parseRouteArgs(cfg, args)
 	if err != nil {
-		return failf("%v\nusage: kennel use <profile> [tool...] [--until <when> | --permanent]", err)
+		return failf("%v\n%s", err, useUsage)
 	}
-	dir, err := os.Getwd()
-	if err != nil {
-		return failf("%v", err)
-	}
-	return addRoute(cfg, tilde(matchDir(dir)), r)
-}
-
-// cmdDefault sets or shows the route on /, which every folder with no longer
-// route of its own falls back to.
-func cmdDefault(cfg *Config, args []string) int {
-	if len(args) == 0 {
-		return showDefault(cfg)
-	}
-	r, err := parseRouteArgs(cfg, args)
-	if err != nil {
-		return failf("%v\nusage: kennel default [<profile> [tool...] [--until <when> | --permanent]]", err)
-	}
-	return addRoute(cfg, "/", r)
-}
-
-func showDefault(cfg *Config) int {
-	lines, err := readRoutes()
-	if err != nil {
-		return failf("%v", err)
-	}
-	rows := resolveRows(cfg, lines, "/", cfg.toolNames()...)
-	fmt.Println("Default, for folders with no route of their own:")
-	for _, tool := range cfg.toolNames() {
-		l, ok := rows[tool]
-		if !ok {
-			fmt.Printf("  %-8s (none: %s)\n", tool, tilde(toolBase(cfg, tool)))
-			continue
+	path := r.path
+	if path == "" {
+		dir, err := os.Getwd()
+		if err != nil {
+			return failf("%v", err)
 		}
-		fmt.Printf("  %-8s %s%s\n", tool, l.profile, untilText(l.expires))
-	}
-	return 0
-}
-
-func routeAdd(cfg *Config, args []string) int {
-	const usage = "usage: kennel route add <path> <profile> [tool...] [--until <when> | --permanent]"
-	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return failf("%s", usage)
-	}
-	r, err := parseRouteArgs(cfg, args[1:])
-	if err != nil {
-		return failf("%v\n%s", err, usage)
-	}
-	path, err := normalizeRoutePath(args[0])
-	if err != nil {
+		path = tilde(matchDir(dir))
+	} else if path, err = normalizeRoutePath(path); err != nil {
 		return failf("%v", err)
 	}
 	return addRoute(cfg, path, r)
 }
+
+const useUsage = "usage: kennel use <profile> [<path>] [tool...] [--until <when> | --permanent]"
 
 // untilText is the end of a route as the commands print it.
 func untilText(expires string) string {
@@ -674,15 +642,13 @@ func untilText(expires string) string {
 
 // addRoute writes the rows r asks for at path. Each row already at path
 // gives up the tools a new row takes, so a narrower switch leaves the other
-// tools where they were. --until billing writes one row per distinct billing
-// moment, since each tool's account renews on its own day.
+// tools where they were.
 func addRoute(cfg *Config, path string, r routeArgs) int {
 	now := clock()
 	lines, err := readRoutes()
 	if err != nil {
 		return failf("%v", err)
 	}
-	sources := map[string]string{} // tool -> where its billing date came from
 	var rows []routeLine
 	tools := r.tools
 	if len(tools) == len(cfg.toolNames()) {
@@ -691,30 +657,6 @@ func addRoute(cfg *Config, path string, r routeArgs) int {
 	switch {
 	case r.permanent:
 		rows = []routeLine{{path: path, profile: r.profile, tools: tools}}
-	case isBilling(r.until):
-		routed := tools
-		if routed == nil {
-			routed = cfg.toolNames()
-		}
-		// The account being left is the one whose month runs out.
-		leaving := resolveRows(cfg, lines, expand(path), routed...)
-		for _, tool := range routed {
-			t, src, err := nextBilling(cfg, tool, leaving[tool].profile, now)
-			if err != nil {
-				return failf("--until billing for %s: %v", tool, err)
-			}
-			exp := t.UTC().Format(time.RFC3339)
-			i := slices.IndexFunc(rows, func(w routeLine) bool { return w.expires == exp })
-			if i < 0 {
-				rows = append(rows, routeLine{path: path, profile: r.profile, expires: exp})
-				i = len(rows) - 1
-			}
-			rows[i].tools = append(rows[i].tools, tool)
-			sources[tool] = tool + "'s billing date from " + src
-		}
-		if len(rows) == 1 && tools == nil {
-			rows[0].tools = nil
-		}
 	default:
 		when := r.until
 		if when == "" {
@@ -757,9 +699,6 @@ func addRoute(cfg *Config, path string, r routeArgs) int {
 		logf("route added: %s", w.format())
 		for _, one := range perTool(cfg, w) {
 			until := untilText(one.expires)
-			if src := sources[strings.Join(one.tools, "")]; src != "" {
-				until = strings.TrimSuffix(until, ")") + ", " + src + ")"
-			}
 			fmt.Printf("Added: %s%s\n", one.format(), until)
 		}
 	}
