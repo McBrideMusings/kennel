@@ -14,6 +14,11 @@ func shareSandbox(t *testing.T, toml string) (string, *Config, error) {
 	h := t.TempDir()
 	t.Setenv("HOME", h)
 	t.Setenv("KENNEL_CONFIG_DIR", filepath.Join(h, ".cfg"))
+	// A shell kennel routed exports these; the sandbox's doctor must not read them.
+	for _, v := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"} {
+		t.Setenv(v, "")
+		os.Unsetenv(v)
+	}
 	os.MkdirAll(configDir(), 0o755)
 	body := "[tools.claude]\nbase = \"~/.claude\"\nshared = []\n" + toml
 	os.WriteFile(configPath(), []byte(body), 0o644)

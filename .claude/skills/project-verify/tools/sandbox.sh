@@ -33,11 +33,14 @@ codex  = "~/.codex-work"
 pi     = "~/.pi-work"
 EOF
 
-check "route add" "$BIN" route add "$S/Work" work --permanent
-check "route add with a duration" "$BIN" route add "$S/Work/repo/sub" personal --until 3d
-check "route add with a last day" "$BIN" route add "$S/Work/dated" personal --until 2999-01-01
-check "a phrase is refused" bash -c "! '$BIN' route add '$S/Work/x' personal --until=tomorrow"
-check "unknown profile refused" bash -c "! '$BIN' route add '$S/Work' nope"
+check "use with a path" "$BIN" use work "$S/Work" --permanent
+check "use with a duration" "$BIN" use personal "$S/Work/repo/sub" --until 3d
+check "use with a last day" "$BIN" use personal "$S/Work/dated" --until 2999-01-01
+check "use with a weekday ends at midnight after it" bash -c "'$BIN' use personal '$S/Work/wd' --until wed >/dev/null && '$BIN' route list | grep -Eq 'Work/wd +→ personal \\[until [0-9-]{10} 00:00\\]'"
+check "a phrase is refused" bash -c "! '$BIN' use personal '$S/Work/x' --until=tomorrow"
+check "billing is refused" bash -c "! '$BIN' use personal '$S/Work/x' --until billing"
+check "a bare folder name is refused with ./" bash -c "cd '$S' && '$BIN' use work Work 2>&1 | grep -q './Work'"
+check "unknown profile refused" bash -c "! '$BIN' use nope '$S/Work'"
 printf '~/old personal 2000-01-01\n' >> "$KENNEL_CONFIG_DIR/routes"
 git -C "$S/Work/repo" init -q && git -C "$S/Work/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 git -C "$S/Work/repo" worktree add -q "$S/wt"
@@ -53,17 +56,11 @@ check "expired route pruned" bash -c "! grep -q '~/old' '$KENNEL_CONFIG_DIR/rout
 check "outside any route unsets" bash -c "cd '$S' && '$BIN' env | grep -q '^unset CLAUDE_CONFIG_DIR'"
 check "outside any route unsets pi" bash -c "cd '$S' && '$BIN' env | grep -q '^unset PI_CODING_AGENT_DIR'"
 check "an end time without --until is refused with the flag" bash -c "cd '$S/Work/repo' && '$BIN' use work 3h 2>&1 | grep -q -- '--until 3h'"
-mkdir -p "$S/Billing" "$S/Work/dated"
-printf '{"oauthAccount":{"subscriptionCreatedAt":"2024-10-24T14:37:40.968660Z"}}' > "$S/.claude.json"
-CLAIM=$(printf '{"https://api.openai.com/auth":{"chatgpt_subscription_active_until":"2026-11-20T20:59:13+00:00"}}' | base64 | tr -d '=\n' | tr '/+' '_-')
-printf '{"tokens":{"id_token":"x.%s.y"}}' "$CLAIM" > "$S/.codex/auth.json"
-check "billing refuses pi, which has no date" bash -c "cd '$S/Billing' && '$BIN' use work --until billing 2>&1 | grep -q 'pi keeps no billing date'"
-check "billing writes one row per renewal day" bash -c "cd '$S/Billing' && '$BIN' use work claude codex --until billing >/dev/null && grep -Eq '^~/Billing work:claude 20[0-9]{2}-[0-9]{2}-24T14:37:40Z$' '$KENNEL_CONFIG_DIR/routes' && grep -Eq '^~/Billing work:codex 20[0-9]{2}-[0-9]{2}-20T20:59:13Z$' '$KENNEL_CONFIG_DIR/routes'"
-"$BIN" route rm "$S/Billing" >/dev/null
-check "default routes an unrouted folder" bash -c "'$BIN' default work >/dev/null && cd '$S/Billing' && '$BIN' env | grep -q \"CLAUDE_CONFIG_DIR='$S/.claude-work'\""
+mkdir -p "$S/Plain" "$S/Work/dated"
+check "use work / routes an unrouted folder" bash -c "'$BIN' use work / >/dev/null && cd '$S/Plain' && '$BIN' env | grep -q \"CLAUDE_CONFIG_DIR='$S/.claude-work'\""
 check "a longer route beats the default" bash -c "cd '$S/Work/dated' && '$BIN' env | grep -q '^unset CLAUDE_CONFIG_DIR'"
-check "bare default shows it" bash -c "'$BIN' default | grep -q '^  claude   work (until '"
-check "route rm / clears the default" bash -c "'$BIN' route rm / >/dev/null && cd '$S/Billing' && '$BIN' env | grep -q '^unset CLAUDE_CONFIG_DIR'"
+check "route list shows the default" bash -c "'$BIN' route list | grep -Eq '^  / +→ work \\[until '"
+check "route rm / clears the default" bash -c "'$BIN' route rm / >/dev/null && cd '$S/Plain' && '$BIN' env | grep -q '^unset CLAUDE_CONFIG_DIR'"
 check "link creates homes" "$BIN" link
 check "link made the symlink" test "$(readlink "$S/.claude-work/skills")" = "$S/.claude/skills"
 check "link made pi's symlink" test "$(readlink "$S/.pi-work/skills")" = "$S/.pi/agent/skills"

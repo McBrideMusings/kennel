@@ -24,7 +24,7 @@ description: "kennel: prove a change works on the real CLI — routing, expiry, 
 4. `KENNEL_FISH=<fish binary> bash .claude/skills/project-verify/tools/shells.sh` — sources
    `kennel init bash` in `/bin/bash` (3.2) and Homebrew bash and `kennel init fish` in fish,
    cds into two routed directories (one home holding `'` and `\`) and out, and checks the
-   variable after each cd and after a `kennel route add` through the wrapper. bash runs
+   variable after each cd and after a `kennel use` through the wrapper. bash runs
    interactive under `set -u` with PROMPT_COMMAND unset, a string and an array, plus
    `cd dir && cmd` in `bash -c`, a `builtin cd` only the prompt sees, `$?` kept across the
    hook and a failed cd, and an existing `cd` function left alone. Every line `PASS`, exit 0.

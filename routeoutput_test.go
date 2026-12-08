@@ -18,7 +18,12 @@ func TestRouteChangesPrintPerTool(t *testing.T) {
 	t.Cleanup(func() { clock = time.Now })
 	step := func(prefix string, args ...string) {
 		t.Helper()
-		out, code := quiet(t, func() int { return cmdRoute(cfg, args) })
+		out, code := quiet(t, func() int {
+			if args[0] == "use" {
+				return cmdUse(cfg, args[1:])
+			}
+			return cmdRoute(cfg, args)
+		})
 		if code != 0 {
 			t.Fatalf("route %v exited %d: %s", args, code, out)
 		}
@@ -28,10 +33,10 @@ func TestRouteChangesPrintPerTool(t *testing.T) {
 			}
 		}
 	}
-	step("Added", "add", "~/x", "work")
-	step("Replaced", "add", "~/x", "work")
+	step("Added", "use", "work", "~/x")
+	step("Replaced", "use", "work", "~/x")
 	step("Removed", "rm", "~/x")
-	step("Added", "add", "~/x", "work")
+	step("Added", "use", "work", "~/x")
 	now = now.AddDate(0, 0, 2)
 	step("dropped expired route", "prune")
 }

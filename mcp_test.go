@@ -183,9 +183,9 @@ func TestMCPKennelToolRunsOnlyAppCommands(t *testing.T) {
 	if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"harness", "show", "skills", "--harness", "codex", "--scope", proj, "--json"}}); r.IsError {
 		t.Fatalf("harness show in the app's shape: %s", toolText(r))
 	}
-	r = callTool(t, cs, "kennel", map[string]any{"args": []string{"route", "add", proj, "personal"}})
+	r = callTool(t, cs, "kennel", map[string]any{"args": []string{"use", "personal", proj}})
 	if !r.IsError || !strings.Contains(toolText(r), "not a command the app runs") {
-		t.Fatalf("route add = %v %q", r.IsError, toolText(r))
+		t.Fatalf("use = %v %q", r.IsError, toolText(r))
 	}
 	if b, _ := os.ReadFile(filepath.Join(h, ".cfg", "routes")); string(b) != "~/Work work\n" {
 		t.Fatalf("routes changed: %q", b)
