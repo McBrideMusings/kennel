@@ -225,9 +225,13 @@ and says so.
 In Codex's `hooks.json`, `doctor --fix` replaces only handlers whose command points into Claude's
 hooks directory, runs kennel's own vault commands, or is a `kennel hook codex` wrapper it
 generated; every other tool's group stays where it was, and generated groups follow
-in `settings.json` order, then each plugin's. Codex skips a new or changed entry until it is trusted in `/hooks`,
-and keys trust by file, event, group index and handler index, so the first fix asks for
-trust once and an unchanged one rewrites nothing.
+in `settings.json` order, then each plugin's. Codex runs an entry only while `config.toml`'s
+`[hooks.state."<home>/hooks.json:<event>:<group>:<handler>"]` holds its hash, so in the same
+step `doctor --fix` has `codex app-server` trust every entry kennel wrote, in the base and in
+each profile home that shares `hooks.json`, at the hash Codex computes. Another tool's entry
+keeps the trust it had: when kennel's write moves it, its trust moves with it only if Codex read
+it as trusted before. Keys for positions that no longer exist are dropped. `kennel doctor`
+fails on any kennel entry Codex would skip, and says so when `codex` is not on `PATH`.
 
 `kennel hook` sets `CLAUDE_PROJECT_DIR` to the payload's `cwd`, `CLAUDE_HOME` to the Claude
 home kennel routes that directory to, `KENNEL_HARNESS` to `codex` or `pi` and `KENNEL_BIN` to

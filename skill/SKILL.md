@@ -81,7 +81,9 @@ and hook scripts that syncs between machines. `kennel help` prints every command
 - `kennel doctor` checks this machine against the config and changes nothing; `kennel doctor
   --fix` first creates what is missing: profile links, share links, kennel's hooks in
   Claude's settings.json, Codex's hooks.json and pi's extension, this skill in each
-  harness, and each `[builds]` file. It never moves or deletes anything. `kennel hook list` shows each Claude hook and
+  harness, and each `[builds]` file. It never moves or deletes a file. It trusts every
+  Codex entry it wrote through `codex app-server` and drops `hooks.state` keys for gone positions;
+  `kennel doctor` fails on a kennel entry Codex would skip. `kennel hook list` shows each Claude hook and
   whether it reaches Codex and pi.
 - `[contexts.<name>]` in the config gives a `detect` shell command and a `text` or `file`;
   kennel's SessionStart hook injects the text into every Claude, Codex and pi session started

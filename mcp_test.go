@@ -16,7 +16,15 @@ import (
 // TestMain lets a test start this binary as kennel: with KENNEL_TEST_MAIN=1
 // it runs the CLI on its arguments instead of the tests. kennel mcp runs
 // its own binary for every command, so the server's children land here too.
+// TestMain runs this binary as kennel (KENNEL_TEST_MAIN) or as the fake
+// Codex app-server, and points every test's Codex at that fake, so no test
+// starts the real codex unless it asks for it.
 func TestMain(m *testing.M) {
+	if os.Getenv("KENNEL_FAKE_CODEX") == "1" {
+		fakeCodex()
+		os.Exit(0)
+	}
+	codexCommand = fakeCodexCommand
 	if os.Getenv("KENNEL_TEST_MAIN") == "1" {
 		os.Exit(run(os.Args[1:]))
 	}

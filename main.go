@@ -1060,6 +1060,7 @@ func doctorChecks(cfg *Config) *doctorReport {
 			note(!o.changed() && o.Problem == "", "%s: %s %s", o.Target, tilde(o.Path), state)
 		}
 	}
+	doctorCodexTrust(cfg, r)
 
 	r.section("Vault")
 	doctorVault(cfg, r)

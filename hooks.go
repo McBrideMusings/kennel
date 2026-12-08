@@ -452,7 +452,7 @@ func codexHooksJSON(current []byte, handlers []hookHandler, dir, exe string) ([]
 					Command string `json:"command"`
 				}
 				json.Unmarshal(h, &c)
-				if !namesHooksDir(c.Command, dir) && !kennelOwn(c.Command) && !kennelWrapped(c.Command) {
+				if !codexKennelEntry(c.Command, dir) {
 					keep = append(keep, h)
 				}
 			}

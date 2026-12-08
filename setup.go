@@ -337,6 +337,13 @@ func cmdSetup(cfg *Config, args []string) int {
 // runs it too.
 func writeSetup(cfg *Config, outs []setupOutput) int {
 	problems := 0
+	var trust *codexTrust
+	for _, o := range outs {
+		if o.Target == "codex hooks" && o.Problem == "" {
+			trust = openCodexTrust(cfg) // reads each entry's trust before the write moves it
+			defer trust.close()
+		}
+	}
 	for _, o := range outs {
 		switch {
 		case o.Problem != "":
@@ -354,9 +361,9 @@ func writeSetup(cfg *Config, outs []setupOutput) int {
 		}
 		logf("setup: wrote %s for %s (%d bytes)", o.Path, o.Target, len(o.Want))
 		fmt.Fprintf(confirm(), "wrote     %-12s %s\n", o.Target, tilde(o.Path))
-		if o.Target == "codex hooks" {
-			fmt.Fprintln(confirm(), "          new or changed entries run once trusted in Codex's /hooks")
-		}
+	}
+	if trust != nil {
+		problems += trust.apply()
 	}
 	if code := reportUnshared(cfg); code != 0 || problems > 0 {
 		return 1
