@@ -16,6 +16,7 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   `app/marked.umd.js` and `app/purify.min.js`) and running every app action as a kennel command on a path a harness show or vault ls listed,
   `file.go` is `kennel file log` and `file show` and the one git runner `runGit`,
   `context.go` is `[contexts]`, `kennel context` and the session-start hook `kennel hook context`, `contextrex.go` is `kennel context rex-place`,
+  `profileenv.go` holds `[env.<profile>]`, the variables `kennel env` exports from a dotenv file and `kennel which` lists by name,
   `main.go` holds the commands, `kennel doctor` and the zsh hook.
 - `use`, `route rm` and `route prune` print one line per tool they change (`perTool`); `env` prints none.
 - `kennel env` runs on every `cd` in every shell. Keep it to one config read, one routes

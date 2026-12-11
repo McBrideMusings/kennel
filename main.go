@@ -368,6 +368,7 @@ func cmdEnv(cfg *Config, fish bool) int {
 			fmt.Printf("unset %s\n", env)
 		}
 	}
+	envLines(cfg, routed, fish)
 	return 0
 }
 
@@ -389,6 +390,9 @@ func cmdWhich(cfg *Config, dir string) int {
 		} else {
 			fmt.Printf("%s\t%s unset (default home)\n", name, t.Env)
 		}
+	}
+	if sum := envSummary(cfg, routed); sum != "" {
+		fmt.Printf("env\t%s\n", sum)
 	}
 	return 0
 }

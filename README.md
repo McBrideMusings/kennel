@@ -62,6 +62,24 @@ codex  = { home = "~/.codex-work", shared = ["skills"] }
   unshared and exit 1; kennel never removes it, so delete it by hand to give the profile
   its own copy.
 
+## Profile variables
+
+An optional `[env.<profile>]` table gives a folder routed to that profile environment variables read from one
+dotenv file, for example the account keys a profile's tools use:
+
+```toml
+[env.work]
+file = "~/.claude-work/.env"
+vars = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]
+```
+
+- Only the names in `vars` are exported; the rest of the file stays out of the shell. A name the file lacks is left
+  unset, and `kennel which` prints `name (missing from <file>)`. It never prints a value.
+- The shell hook applies it on every `cd` with the home variables. Moving to a folder whose profile does not name a
+  variable unsets it. `KENNEL_ENV_VARS` holds the names kennel exported, for that unset.
+- The profile is the one the first tool (by name) is routed to; a route that names tools differently gives no
+  variables beyond that tool's profile.
+
 ## Shares
 
 An optional `[shares]` table links one tool's files into another tool's home. Nothing is

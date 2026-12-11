@@ -91,6 +91,7 @@ type Config struct {
 	Copied   map[string]copyOrigin          // a copy's absolute path → the vault item and commit it came from
 	Contexts map[string]*AgentContext       // [contexts] merged over the built-ins
 	Builds   map[string]string              // a built file's absolute path → its vault recipe, recipes/<name>.md
+	Env      map[string]*ProfileEnv         // profile → the variables a folder routed to it gets
 }
 
 // copyOrigin is a [copied] value, "vault:<item>@<sha>": the vault item a copy
@@ -198,6 +199,7 @@ type rawConfig struct {
 	Copied   map[string]string                 `toml:"copied"`
 	Contexts map[string]rawContext             `toml:"contexts"`
 	Builds   map[string]string                 `toml:"builds"`
+	Env      map[string]rawProfileEnv          `toml:"env"`
 }
 
 func home() string {
@@ -457,6 +459,9 @@ func loadConfig() (*Config, error) {
 	if _, ok := cfg.Tools["codex"]; !ok && cfg.Hooks.Codex {
 		problems = append(problems, "[hooks] codex = true needs a [tools.codex] block: hooks.json lives in its base")
 	}
+	var envProblems []string
+	cfg.Env, envProblems = buildProfileEnv(raw.Env, cfg.Profiles)
+	problems = append(problems, envProblems...)
 	if len(problems) > 0 {
 		sort.Strings(problems)
 		return nil, fmt.Errorf("%s:\n  %s", path, strings.Join(problems, "\n  "))
