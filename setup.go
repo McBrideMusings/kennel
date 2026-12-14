@@ -22,8 +22,6 @@ var kennelSkill []byte
 // else's, and setup never overwrites it.
 const skillMarker = "<!-- written by kennel setup apply, which replaces this file -->"
 
-const setupUsage = "usage: kennel setup plan|apply (now kennel doctor [--fix])"
-
 // kennelHookTimeout is the seconds Claude gives kennel's own hooks; a sync
 // against an unreachable home gives up on its own well inside it.
 const kennelHookTimeout = 30
@@ -243,94 +241,122 @@ func skillOutputs(cfg *Config) []setupOutput {
 	return out
 }
 
+// hookUnit is one set of homes kennel writes hook files for: the base homes
+// (profile ""), or a profile whose home holds its own settings.json,
+// hooks.json or pi extension instead of linking the base's. Codex and pi
+// hooks come from the handlers of claude's home, which is the base's when the
+// profile has no settings.json of its own.
+type hookUnit struct {
+	profile           string
+	claude, codex, pi string // the home, "" when this unit writes nothing for the tool
+	claudeSrc         string // the Claude home the codex and pi files take their handlers from
+}
+
+// hookUnits lists the base unit, then each profile that owns a file.
+func hookUnits(cfg *Config) []hookUnit {
+	base := hookUnit{claude: toolBase(cfg, "claude"), claudeSrc: toolBase(cfg, "claude")}
+	if t, ok := cfg.Tools["codex"]; ok {
+		base.codex = t.Base
+	}
+	base.pi = filepath.Dir(filepath.Dir(piExtensionPath(cfg)))
+	units := []hookUnit{base}
+	for _, prof := range cfg.profileNames() {
+		u := hookUnit{profile: prof, claudeSrc: base.claude}
+		for _, t := range []struct {
+			tool, entry string
+			dst         *string
+		}{{"claude", "settings.json", &u.claude}, {"codex", "hooks.json", &u.codex}, {"pi", "extensions", &u.pi}} {
+			h := cfg.Profiles[prof][t.tool]
+			if _, ok := cfg.Tools[t.tool]; !ok || h == "" {
+				continue
+			}
+			if items, _ := cfg.sharedItems(prof, t.tool); !slices.Contains(items, t.entry) {
+				*t.dst = h
+			}
+		}
+		if u.claude != "" {
+			u.claudeSrc = u.claude
+		}
+		if u.claude != "" || u.codex != "" || u.pi != "" {
+			units = append(units, u)
+		}
+	}
+	return units
+}
+
+// label names a unit's file in a report.
+func (u hookUnit) label(target string) string {
+	if u.profile == "" {
+		return target
+	}
+	return target + " (" + u.profile + ")"
+}
+
 // planSetup computes every file setup owns. It writes nothing. Codex's and
 // pi's hooks come from settings.json as setup would leave it, so one apply
-// carries kennel's own handlers through to both.
+// carries kennel's own handlers through to both. Each profile home that owns
+// a file gets its own copy, built from its own Claude home's handlers.
 func planSetup(cfg *Config, exe string) ([]setupOutput, []hookHandler, error) {
 	var out []setupOutput
 	var handlers []hookHandler
-	// No Claude home here: setup writes no settings.json, and Codex and pi
-	// get no Claude hooks to share.
-	if isDir(toolBase(cfg, "claude")) {
-		path := claudeSettingsPath(cfg)
-		cur, err := os.ReadFile(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, nil, err
-		}
-		exists := err == nil
-		remote, err := vaultRemote()
-		if err != nil {
-			return nil, nil, err
-		}
-		want, err := claudeSettingsJSON(cur, exe, remote != "", cfg.hasContextText())
-		if err != nil {
-			return nil, nil, fmt.Errorf("%s: %v", tilde(path), err)
-		}
-		out = append(out, setupOutput{Target: "claude hooks", Path: path, Want: want, Current: cur, Exists: exists})
-		if handlers, err = parseClaudeHooks(cfg, want); err != nil {
-			return nil, nil, err
-		}
-		handlers = append(handlers, pluginHooks(claudeSkillsDir(cfg))...)
+	remote, err := vaultRemote()
+	if err != nil {
+		return nil, nil, err
 	}
-	if cfg.writesHooks("codex") {
-		var codex []hookHandler
-		for _, h := range handlers {
-			if h.sharedIn(cfg, "codex") {
-				codex = append(codex, h)
+	for _, u := range hookUnits(cfg) {
+		unitHandlers := handlers
+		// No Claude home here: setup writes no settings.json, and Codex and pi
+		// get no Claude hooks to share.
+		if u.claude != "" && isDir(u.claude) {
+			path := claudeSettingsIn(u.claude)
+			cur, err := os.ReadFile(path)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, nil, err
+			}
+			exists := err == nil
+			want, err := claudeSettingsJSON(cur, exe, remote != "", cfg.hasContextText())
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: %v", tilde(path), err)
+			}
+			out = append(out, setupOutput{Target: u.label("claude hooks"), Path: path, Want: want, Current: cur, Exists: exists})
+			if unitHandlers, err = parseClaudeHooks(cfg, u.claude, want); err != nil {
+				return nil, nil, err
+			}
+			unitHandlers = append(unitHandlers, pluginHooks(filepath.Join(u.claude, "skills"))...)
+			if u.profile == "" {
+				handlers = unitHandlers
 			}
 		}
-		path := codexHooksPath(cfg)
-		cur, err := os.ReadFile(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, nil, err
+		if u.codex != "" && cfg.writesHooks("codex") {
+			var codex []hookHandler
+			for _, h := range unitHandlers {
+				if h.sharedIn(cfg, "codex") {
+					codex = append(codex, h)
+				}
+			}
+			path := codexHooksIn(u.codex)
+			cur, err := os.ReadFile(path)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, nil, err
+			}
+			exists := err == nil
+			want, err := codexHooksJSON(cur, codex, hooksDirIn(u.claudeSrc), exe)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: %v", path, err)
+			}
+			out = append(out, setupOutput{Target: u.label("codex hooks"), Path: path, Want: want, Current: cur, Exists: exists})
 		}
-		exists := err == nil
-		want, err := codexHooksJSON(cur, codex, hooksDir(cfg), exe)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%s: %v", path, err)
+		if u.pi != "" && cfg.writesHooks("pi") {
+			path := piExtensionIn(u.pi)
+			cur, err := os.ReadFile(path)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, nil, err
+			}
+			out = append(out, setupOutput{Target: u.label("pi hooks"), Path: path, Want: piExtension(exe, cfg.Hooks.Pi, u.claudeSrc), Current: cur, Exists: err == nil})
 		}
-		out = append(out, setupOutput{Target: "codex hooks", Path: path, Want: want, Current: cur, Exists: exists})
-	}
-	if cfg.writesHooks("pi") {
-		path := piExtensionPath(cfg)
-		cur, err := os.ReadFile(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, nil, err
-		}
-		out = append(out, setupOutput{Target: "pi hooks", Path: path, Want: piExtension(exe, cfg.Hooks.Pi), Current: cur, Exists: err == nil})
 	}
 	out = append(out, skillOutputs(cfg)...)
 	return out, handlers, nil
-}
-
-func cmdSetup(cfg *Config, args []string) int {
-	if len(args) == 0 || (args[0] != "plan" && args[0] != "apply" && args[0] != "list") {
-		return failf(setupUsage)
-	}
-	exe, err := selfPath()
-	if err != nil {
-		return failf("%v", err)
-	}
-	if args[0] == "list" {
-		if len(args) != 2 || (args[1] != "codex" && args[1] != "pi") {
-			return failf(setupUsage)
-		}
-		return hookList(cfg, args[1])
-	}
-	switch args[0] {
-	case "plan":
-		fmt.Fprintln(os.Stderr, "kennel: `kennel setup plan` is now `kennel doctor` (the files) and `kennel hook list` (which hook goes where)")
-	case "apply":
-		fmt.Fprintln(os.Stderr, "kennel: `kennel setup apply` is now part of `kennel doctor --fix`")
-	}
-	outs, handlers, err := planSetup(cfg, exe)
-	if err != nil {
-		return failf("%v", err)
-	}
-	if args[0] == "plan" {
-		return setupPlan(cfg, outs, handlers)
-	}
-	return writeSetup(cfg, outs)
 }
 
 // writeSetup writes each file setup owns whose bytes change; doctor --fix
@@ -339,7 +365,7 @@ func writeSetup(cfg *Config, outs []setupOutput) int {
 	problems := 0
 	var trust *codexTrust
 	for _, o := range outs {
-		if o.Target == "codex hooks" && o.Problem == "" {
+		if strings.HasPrefix(o.Target, "codex hooks") && o.Problem == "" {
 			trust = openCodexTrust(cfg) // reads each entry's trust before the write moves it
 			defer trust.close()
 		}
@@ -365,7 +391,7 @@ func writeSetup(cfg *Config, outs []setupOutput) int {
 	if trust != nil {
 		problems += trust.apply()
 	}
-	if code := reportUnshared(cfg); code != 0 || problems > 0 {
+	if problems > 0 {
 		return 1
 	}
 	return 0
@@ -373,12 +399,12 @@ func writeSetup(cfg *Config, outs []setupOutput) int {
 
 // hookList prints the hooks target's generated file runs, as JSON; the pi
 // extension reads it when pi starts.
-func hookList(cfg *Config, target string) int {
+func hookList(cfg *Config, target, claudeHome string) int {
 	exe, err := selfPath()
 	if err != nil {
 		return failf("%v", err)
 	}
-	handlers, err := readClaudeHooks(cfg)
+	handlers, err := readClaudeHooks(cfg, claudeHome)
 	if err != nil {
 		return failf("%v", err)
 	}
@@ -461,5 +487,5 @@ func setupPlan(cfg *Config, outs []setupOutput, handlers []hookHandler) int {
 		fmt.Fprintf(os.Stderr, "kennel: %d problem(s) above; scripts with one stay claude-only\n", problems)
 		return 1
 	}
-	return reportUnshared(cfg)
+	return 0
 }

@@ -12,8 +12,8 @@ import (
 )
 
 const fileUsage = `usage:
-  kennel file log <path> [--json]      the commits that touched a file, newest first
-  kennel file show <path>[@<rev>]      a file's text now, or at a commit`
+  kennel vault file log <path> [--json] the commits that touched a file, newest first
+  kennel vault file show <path>[@<rev>] a file's text now, or at a commit`
 
 // runGit runs one git subcommand in dir, with global options pre before it,
 // and with the caller's GIT_* variables dropped, so a calling hook's GIT_DIR

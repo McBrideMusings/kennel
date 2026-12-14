@@ -14,7 +14,7 @@ Each CLI reads its home from one environment variable, read once at startup:
 
 A shell hook (zsh, bash or fish) runs `kennel env` on every `cd` and exports or unsets those
 variables for the new directory, so a CLI started from that shell, or from anything it
-launches, gets the right home. bash has no directory-change hook, so `kennel init bash` wraps
+launches, gets the right home. bash has no directory-change hook, so `kennel shell bash` wraps
 `cd`, `pushd` and `popd` (leaving alone any you already define as functions) and checks
 `$PWD` from `PROMPT_COMMAND` for every other way of changing directory.
 
@@ -22,9 +22,9 @@ launches, gets the right home. bash has no directory-change hook, so `kennel ini
 
 ```sh
 go install github.com/McBrideMusings/kennel@latest   # or `go install .` in a checkout
-echo 'command -v kennel >/dev/null && eval "$(kennel init zsh)"' >> ~/.zshrc
-# bash: echo 'command -v kennel >/dev/null && eval "$(kennel init bash)"' >> ~/.bashrc
-# fish: echo 'command -q kennel; and kennel init fish | source' >> ~/.config/fish/config.fish
+echo 'command -v kennel >/dev/null && eval "$(kennel shell zsh)"' >> ~/.zshrc
+# bash: echo 'command -v kennel >/dev/null && eval "$(kennel shell bash)"' >> ~/.bashrc
+# fish: echo 'command -q kennel; and kennel shell fish | source' >> ~/.config/fish/config.fish
 ```
 
 ## Config
@@ -35,32 +35,55 @@ echo 'command -v kennel >/dev/null && eval "$(kennel init zsh)"' >> ~/.zshrc
 [tools.claude]
 # env = "CLAUDE_CONFIG_DIR"   built in for claude, codex and pi; set it to override
 base   = "~/.claude"
-shared = ["skills", "CLAUDE.md", "settings.json"]
+shared = ["projects", "sessions", "history.jsonl"]   # history and caches only
 
 [tools.codex]
 base   = "~/.codex"
-shared = ["skills", "AGENTS.md", "config.toml"]
+shared = ["sessions", "history.jsonl"]
 
 [profiles.personal]           # no homes: every tool uses its default
 
 [profiles.work]
 claude = "~/.claude-work"
-codex  = { home = "~/.codex-work", shared = ["skills"] }
+codex  = { home = "~/.codex-work", shared = ["sessions"] }
 ```
 
 - `base` and `shared` are required for every tool. `env` is required only for a tool
   kennel has no built-in variable for.
 - A tool left out of a profile gets its variable unset, so it runs on its default home.
-- `shared` names items inside `base`. `kennel doctor --fix` creates each profile home and
-  symlinks every shared item in it back to the base, so skills, instructions and settings
-  are edited once. Everything not shared stays per profile: the login and the account's
-  own state.
+- A profile and its home are one thing: a folder per tool holding the login, settings, skills,
+  hooks and instructions that profile uses. `kennel profile` prints each profile's folders.
+- `shared` names items inside `base` that every profile home links back to it. Keep it to
+  history and caches (Claude's `projects`, `sessions`, `todos`, `plans`, `history.jsonl`,
+  `file-history`, `paste-cache`, `session-env`, `shell-snapshots`, `cache`, `backups`), so a
+  conversation started under one profile can be resumed under another. `kennel doctor --fix`
+  creates each profile home and links those items.
+- Skills, hooks, agents, commands, plugins, `CLAUDE.md`, `settings.json` and the like are the
+  profile's own, so a work profile can hold different ones. A profile home that still links one
+  to the base (an older config listed it in `shared`) is reported as unshared; `doctor --fix`
+  then replaces the link with a folder or file of its own, holding what the base held (links
+  into the vault stay links), and records the vault items in `[installed]` for the whole tool.
+  Nothing in the base changes.
 - A profile's tool is a home path, which links the tool's `shared` items, or a table with
-  `home` and its own `shared`, which replaces the tool's list for that home: above,
-  `~/.codex-work` links only `skills` and keeps its own `AGENTS.md`. When an item leaves the
-  list a home uses, `kennel doctor` reports its link to the base as
-  unshared and exit 1; kennel never removes it, so delete it by hand to give the profile
-  its own copy.
+  `home` and its own `shared`, which replaces the tool's list for that home.
+
+### Installing into profiles
+
+`kennel vault install <item> claude` fills the `personal` profile only. `--profile work`
+(repeatable) fills those profiles' homes instead, and `--tool` every profile's. The choice is
+written to the `[installed]` table, one line per item:
+
+```toml
+[installed]
+"skills/grill-me" = "claude codex/work"   # every claude profile, and codex's work profile
+"hooks/guard.sh"  = "claude/work"
+```
+
+A target is `<tool>` (every profile of the tool, including ones added later) or
+`<tool>/<profile>`. A new install of an item replaces that item's targets for the tool and
+removes the vault links it had in the homes it left. `kennel doctor --fix` links each recorded
+item into each home its targets reach; `kennel doctor` reports a missing link. The record is
+per machine, in config.toml.
 
 ## Profile variables
 
@@ -74,7 +97,7 @@ vars = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]
 ```
 
 - Only the names in `vars` are exported; the rest of the file stays out of the shell. A name the file lacks is left
-  unset, and `kennel which` prints `name (missing from <file>)`. It never prints a value.
+  unset, and `kennel route` prints `name (missing from <file>)`. It never prints a value.
 - The shell hook applies it on every `cd` with the home variables. Moving to a folder whose profile does not name a
   variable unsets it. `KENNEL_ENV_VARS` holds the names kennel exported, for that unset.
 - The profile is the one the first tool (by name) is routed to; a route that names tools differently gives no
@@ -165,9 +188,6 @@ written only when its bytes change, and each `[builds]` file (see [Builds](#buil
 stays a `FAIL` in the report it prints after. Its writes go to stderr and the report to
 stdout. Run it on every machine after installing or upgrading kennel or editing the config.
 
-The older `kennel link`, `kennel setup plan|apply` and `kennel share plan|apply` still run
-and print the command that replaces them.
-
 The setup files:
 
 - **Claude's hooks.** In `<claude base>/settings.json`, a `PostToolUse` group on
@@ -199,10 +219,10 @@ pi    = true    # <pi base>/extensions/kennel-hooks.ts
 ```
 
 Without a `[tools.pi]` block the pi extension goes in `$PI_CODING_AGENT_DIR` when the shell
-sets it, else `~/.pi/agent`. A profile home sees the generated file only when the base entry
-holding it, `hooks.json` for Codex or `extensions` for pi, is in the shared list that home
-uses; `doctor --fix` names each profile home that misses it, and exits 1 for a file `[hooks]`
-opts into (a home that misses only the context hook is a warning).
+sets it, else `~/.pi/agent`. A profile home that holds its own `settings.json`, `hooks.json` or
+`extensions` folder gets its own generated files, built from the handlers in its own
+`settings.json` (the base's when it has none); the pi extension asks kennel for the handlers of
+that Claude home. A home that links the base entry sees the base's file.
 
 A script in `<claude base>/hooks/` leaves Claude only when one of its first 20 lines is a
 tag; a script with none is claude-only:
@@ -246,7 +266,7 @@ generated; every other tool's group stays where it was, and generated groups fol
 in `settings.json` order, then each plugin's. Codex runs an entry only while `config.toml`'s
 `[hooks.state."<home>/hooks.json:<event>:<group>:<handler>"]` holds its hash, so in the same
 step `doctor --fix` has `codex app-server` trust every entry kennel wrote, in the base and in
-each profile home that shares `hooks.json`, at the hash Codex computes. Another tool's entry
+each profile home, at the hash Codex computes. Another tool's entry
 keeps the trust it had: when kennel's write moves it, its trust moves with it only if Codex read
 it as trusted before. Keys for positions that no longer exist are dropped. `kennel doctor`
 fails on any kennel entry Codex would skip, and says so when `codex` is not on `PATH`.
@@ -325,13 +345,13 @@ once `vault install` links it. An entry in a harness folder that is not a link i
 such as a per-machine variant of a skill, is never touched by join, sync or install. When home
 removes an item a link on this machine points at, the sync that removes it prints the link and
 its two fixes: `kennel vault unlink <path>` keeps a copy of the item as it was, removing the link
-drops it. `vault status` and `kennel doctor` keep listing the link until one of them is done.
+drops it. `kennel doctor` keeps listing the link until one of them is done.
 
 | Command | Does |
 | --- | --- |
 | `kennel vault join <home>` | writes `[vault] home` into config.toml (creating it when missing) and starts the vault from home's history; links nothing. Refuses a vault with its own history and a config that names another home, and writes no config when home is unreachable. A local path is written absolute, from `~` |
 | `kennel vault add <path> [--kind statusline\|hook\|recipe]` | copies a skill folder or snippet `.md` into the vault, or with `--kind` one script into `statuslines/` or `hooks/` or one recipe into `recipes/`, commits it, moves the original to `~/.Trash` and puts a link to the vault copy where it was |
-| `kennel vault install <item> <claude\|codex\|pi> [--project <dir>]` | links a vault skill into that harness's global skills folder, or the one at the project's git root (`.claude/skills`, `.agents/skills`, `.pi/skills`); links a vault hook into Claude's `hooks/`, or the project's `.claude/hooks` (each machine's `settings.json` picks which hooks run). An original already at the link's path goes to `~/.Trash` when its files equal the item's last commit; otherwise install refuses, naming each differing file. Links a vault status line into Claude's home and sets `statusLine` in its `settings.json` to run it, refusing when `statusLine` already runs another command |
+| `kennel vault install <item> <claude\|codex\|pi> [--profile <name>]... \| --tool \| --project <dir>] [--event <Event> [--matcher <pattern>]]` | links a vault skill into that harness's skills folder in the `personal` profile (`--profile` names others, `--tool` every profile; recorded in `[installed]`), or the one at the project's git root with `--project`; `--event` (Claude hooks) also registers the hook in each target's `settings.json`, touching only the entry for that script. Links a vault skill into that harness's global skills folder, or the one at the project's git root (`.claude/skills`, `.agents/skills`, `.pi/skills`); links a vault hook into Claude's `hooks/`, or the project's `.claude/hooks` (each machine's `settings.json` picks which hooks run). An original already at the link's path goes to `~/.Trash` when its files equal the item's last commit; otherwise install refuses, naming each differing file. Links a vault status line into Claude's home and sets `statusLine` in its `settings.json` to run it, refusing when `statusLine` already runs another command |
 | `kennel vault rm <item>` | moves the item to `~/.Trash` and commits its removal, and deletes the venv kennel built for a removed skill; refuses while a link points at it, listing each link, and refuses a snippet a recipe includes and a recipe `[builds]` names |
 | `kennel vault copy <item> <path>` | writes the item's files to `<path>` (inside it when it is a folder) and records `"<path>" = "vault:<item>@<sha>"` in config.toml's `[copied]` table, changing no other line |
 | `kennel vault update <path>` | rewrites a recorded copy to the item's last commit and its `[copied]` sha; refuses a copy whose files differ from the commit it records |
@@ -340,7 +360,6 @@ drops it. `vault status` and `kennel doctor` keep listing the link until one of 
 | `kennel vault venv <skill>` | the skill's venv folder and its state: `current`, `missing`, `stale` (`requirements.txt` changed since the build), `failed` (the last build from this `requirements.txt` failed) or `unmanaged` (a folder kennel did not build is there) |
 | `kennel vault venv --build` | builds every venv a linked skill needs that is not current, retrying a failed one, and removes the venvs of skills the vault no longer holds; uv's last line names a failure. Neither `venv` command syncs first |
 | `kennel vault sync` | merges with `[vault] home` and pushes; prints each conflict copy |
-| `kennel vault status [--json]` | commits ahead of and behind home as of the last sync, each file under `.conflicts/`, and each link on this machine to an item the vault no longer holds; never reaches the network |
 | `kennel vault log <item>` | the item's commits: short sha, time, message |
 | `kennel vault show <item>[@<rev>]` | the item at a commit: a file's text, or each file of a skill under a `==> path <==` header |
 | `kennel vault commit --session <id> --harness <h> <file>` | commits one file an agent edited, naming the harness and session |
@@ -403,8 +422,8 @@ is `claude`.
 | Command | Does |
 | --- | --- |
 | `kennel harness show <skills\|guidance\|permissions\|hooks\|mcp\|statusline> [--scope global\|<dir>] [--harness claude\|codex\|pi] [--json]` | lists one section for one harness: a Project block for the folder's git root, then a Global block from the home its route picks. `mcp` replaces secret-looking values in server commands, args and URLs (secret-named flags and variables, auth headers, URL user info, query values) with `REDACTED`; env and headers are left out. `statusline` shows Claude's `statusLine` command, the script it runs and the vault item behind it, and `unsupported` with the reason for Codex and pi |
-| `kennel file log <path> [--json]` | the commits that touched the file, from the vault's history when the file is in the vault, else from its git repository; `[]` when no repository tracks it or the repository has no commits |
-| `kennel file show <path>[@<rev>]` | the file's text at a commit |
+| `kennel vault file log <path> [--json]` | the commits that touched the file, from the vault's history when the file is in the vault, else from its git repository; `[]` when no repository tracks it or the repository has no commits |
+| `kennel vault file show <path>[@<rev>]` | the file's text at a commit |
 
 `--scope global` reads each harness's base home with no profile. Codex hooks that run one of
 Claude's hook scripts are marked as generated from Claude's hooks.
@@ -450,47 +469,55 @@ To add it to Claude Desktop, put this in
 
 - The longest matching path wins, tool by tool. A row naming tools (`work:codex`) routes
   only those; a row naming none routes every tool.
-- Of rows at one path, the last wins. `kennel use` appends, so a short switch sits on top
-  of the row under it, and when it expires the tools it moved fall back to that row.
+- A directory holds one assignment per tool. Assigning on it replaces what it says for the
+  tools named, and an assignment naming no tool replaces everything on that directory, so
+  nothing stacks and a timed assignment leaves the directory unrouted when it ends.
 - Inside a git repo or linked worktree, kennel matches the main repo's path rather than
   the current directory, so a worktree anywhere on disk follows its repo's route.
 - The expiry is a UTC time (`2026-11-21T19:30:00Z`), which kennel writes, or a last day
   (`2026-11-21`), which lasts through that day. A row past it is deleted on the next `cd`.
-- A row naming a profile the config lacks is ignored, and `route list` and `doctor` flag it;
-  so is a tool the config lacks.
+- A row naming a profile the config lacks is ignored, and `kennel route --all` and `doctor`
+  flag it; so is a tool the config lacks.
 
 ```sh
-kennel use work                         # this repo (or folder), every tool, for 1d
-kennel use personal codex --until 3h    # only Codex, for three hours; Claude keeps work
-kennel use work --until 2026-12-05      # through the end of that day
-kennel use work --until wed             # through the end of the coming Wednesday
-kennel use work / --permanent           # every folder with no route of its own
-kennel use work ~/Work --permanent      # a path; it starts with /, ~ or .
-kennel use work ~/Projects/client-x claude --until 1w
-kennel route rm ~/Projects/client-x
-kennel route list
+kennel route work                       # this repo (or folder), every tool, for good
+kennel route work 3h                    # for three hours
+kennel route personal codex 3h          # only Codex, for three hours; Claude keeps its route
+kennel route work 2026-12-05            # through the end of that day
+kennel route work wed                   # through the end of the coming Wednesday
+kennel route work /                     # every folder with no route of its own
+kennel route work ~/Work                # a path; it starts with /, ~ or .
+kennel route work ~/Projects/client-x claude 1w
+kennel route --clear ~/Projects/client-x
+kennel route                            # what this folder gets, and the rows that give it
+kennel route --all                      # every assignment
 ```
 
-`use`, `route rm` and `route prune` print one line per tool, whether the routes file holds the
-change as one row or several.
+`kennel route <profile> [<path>] [tool...] [<end>]` assigns, and prints one line per tool,
+whether the routes file holds the change as one row or several. The profile is the first word.
+A path starts with `/`, `~` or `.`. The end is a bare last word; with none the assignment
+lasts until cleared.
 
-A row on `/` matches every folder, so any longer route still wins; `kennel route rm /`
+`kennel route --clear [<path>]` removes every assignment on that one directory (this repo's
+root when no path is given), never a parent's or a child's. On a directory with no
+assignment of its own it removes nothing, exits 1, and names the parent that gives the
+profile and the `kennel route --clear <parent>` line that removes it.
+
+A row on `/` matches every folder, so any longer route still wins; `kennel route --clear /`
 removes it.
 
-`--until` takes a duration, units `y m w d h m s` largest first with any left out (`1d`,
+The end takes a duration, units `y m w d h m s` largest first with any left out (`1d`,
 `3h30m`, `1w2d`, `1y6m`, `90s`), or a last day: a date, `2026-08-15`, or a weekday, `wed`
 (three letters or more), which is today or the next one after. An `m` is months when
 a `w`, `d`, `h` or `m` follows it or it ends the duration right after a `y`; otherwise
-minutes, so a lone `5m` is five minutes. With neither `--until` nor `--permanent` a row lasts
-`1d`, and every write prints its end time. A new row replaces an older one at its path only
-when it routes every tool the older one does for at least as long.
+minutes, so a lone `5m` is five minutes. Expired rows are deleted on the next `cd`.
 
 ## Compatibility
 
-`kennel compat` prints what kennel does with each syncable element (skills, plugins, snippets, hook
+`kennel harness compat` prints what kennel does with each syncable element (skills, plugins, snippets, hook
 scripts, status lines, guidance, permissions, MCP servers, the kennel skill) in Claude, Codex
 and pi: `links`, `generates`, `reads only` or `unsupported`, each with its reason;
-`kennel compat --json` prints the same table as JSON. The table follows how each harness
+`kennel harness compat --json` prints the same table as JSON. The table follows how each harness
 works, so no config changes it. A command asked to do what a cell does not allow, such as
 `vault install` of a snippet, exits 1 naming the cell and its reason.
 
@@ -498,8 +525,9 @@ works, so no config changes it. A command asked to do what a cell does not allow
 
 | Command | Prints |
 | --- | --- |
-| `kennel which [dir]` | the profile a directory gets (each tool's, when they differ) and each tool's home |
-| `kennel homes <tool>` | each profile's home for one tool, tab-separated, for scripts |
+| `kennel route` | the profile this directory gets (each tool's, when they differ), each tool's home, and the rows that give them |
+| `kennel profile` | each profile and the folder it uses for each tool; `profile add`, `set` and `rm` edit `config.toml` |
+| `kennel status` | this directory's route, whether the vault is in sync with its home, and how many problems `doctor` finds |
 | `kennel doctor [--fix] [--json]` | config, every shared symlink, every share link, whether kennel's hook files are current, the vault (home and commits ahead and behind, each conflict copy and each link to a removed item, with its fix; read without the network or a sync), each Claude plugin (`claude plugin validate` and its `enabledPlugins` entry), ignored routes, and whether this shell's variables match the route for `$PWD`; exits 1 on any problem |
 
 Every change kennel makes on disk (route edits, expiry drops, homes and links it

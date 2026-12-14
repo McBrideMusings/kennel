@@ -25,11 +25,11 @@ const vaultUsage = `usage:
   kennel vault ls [--json]                              the vault's items, where this machine links each, and each recorded copy
   kennel vault venv <skill> | --build                   a skill's venv folder and state; build every linked skill's venv not current
   kennel vault sync                                     merge with [vault] home and push; conflicts go to .conflicts/<host>/
-  kennel vault status [--json]                          commits ahead of and behind home, each conflict copy and each link to a removed item (no network)
   kennel vault commit --session <id> --harness <h> <file>   commit one vault file an agent edited
   kennel vault hook                                     the edit hook: commit the file a PostToolUse payload on stdin names, when it is in the vault
   kennel vault log <item>                               the item's commits
-  kennel vault show <item>[@<rev>]                      the item's files at a commit`
+  kennel vault show <item>[@<rev>]                      the item's files at a commit
+  kennel vault file log|show <path>[@<rev>]             the commits that touched any file, or its text at a commit`
 
 // A vault holds skills (skills/<name>/), snippets (snippets/<name>.md), hook
 // scripts (hooks/<name>), status line scripts (statuslines/<name>) and
@@ -236,6 +236,9 @@ func cmdVault(args []string) int {
 	if args[0] == "join" {
 		return vaultJoin(args[1:])
 	}
+	if args[0] == "file" {
+		return cmdFile(args[1:])
+	}
 	v, err := openVault()
 	if err != nil {
 		return failf("%v", err)
@@ -244,8 +247,6 @@ func cmdVault(args []string) int {
 	switch sub {
 	case "commit":
 		return vaultCommit(v, args)
-	case "status":
-		return vaultStatus(v, args)
 	case "venv":
 		// The sync that started a background build already ran; a build never syncs again.
 		return vaultVenv(v, args)

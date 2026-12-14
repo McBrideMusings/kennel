@@ -119,6 +119,9 @@ func cmdHarness(cfg *Config, args []string) int {
 	if len(args) > 0 && args[0] == "recent" {
 		return cmdHarnessRecent(cfg, args[1:])
 	}
+	if len(args) > 0 && args[0] == "compat" {
+		return cmdCompat(args[1:])
+	}
 	if len(args) < 2 || args[0] != "show" || !slices.Contains(harnessSections, args[1]) {
 		return failf(harnessUsage)
 	}
@@ -661,9 +664,10 @@ func (sc *harnessScope) hooks(scope string) ([]hookEntry, error) {
 				continue
 			}
 			// kennel's extension runs Claude's shared handlers, read at pi's start.
-			handlers, err := readClaudeHooks(sc.cfg)
+			claudeHome, _ := profileHome(sc.cfg, sc.Profile, "claude")
+			handlers, err := readClaudeHooks(sc.cfg, claudeHome)
 			if err != nil {
-				problem(filepath.Join(toolBase(sc.cfg, "claude"), "settings.json"), err)
+				problem(claudeSettingsIn(claudeHome), err)
 				continue
 			}
 			for _, h := range handlers {

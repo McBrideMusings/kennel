@@ -206,6 +206,17 @@ func vaultUnlink(v *vault, arg string) int {
 	if err != nil {
 		return failf("%v", err)
 	}
+	if slices.Contains(recordedLinks(cfg, rel), dst) {
+		if !dangling {
+			return failf("%s is recorded in [installed], so doctor --fix would link it back; move the record with kennel vault install %s <tool> --profile <name> first", tilde(dst), rel)
+		}
+		if err := forgetInstalled(cfg, rel); err != nil { // the vault dropped the item: nothing is left to install
+			return failf("%v", err)
+		}
+		if cfg, err = loadConfig(); err != nil {
+			return failf("%v", err)
+		}
+	}
 	rev, err := v.heldAt(rel)
 	if err != nil {
 		return failf("%v", err)

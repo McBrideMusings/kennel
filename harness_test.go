@@ -440,18 +440,18 @@ func TestFileLogAndShow(t *testing.T) {
 	os.WriteFile(f, []byte("changed\n"), 0o644)
 	gitT(t, proj, "commit", "-q", "-am", "second")
 
-	out, code := quiet(t, func() int { return run([]string{"file", "log", f, "--json"}) })
+	out, code := quiet(t, func() int { return run([]string{"vault", "file", "log", f, "--json"}) })
 	var commits []fileCommit
 	if code != 0 || json.Unmarshal([]byte(out), &commits) != nil || len(commits) != 2 || commits[0].Subject != "second" || commits[1].Commit != first {
 		t.Fatalf("file log = %d %s", code, out)
 	}
-	if out, code := quiet(t, func() int { return run([]string{"file", "log", filepath.Join(proj, "CLAUDE.local.md"), "--json"}) }); code != 0 || strings.TrimSpace(out) != "[]" {
+	if out, code := quiet(t, func() int { return run([]string{"vault", "file", "log", filepath.Join(proj, "CLAUDE.local.md"), "--json"}) }); code != 0 || strings.TrimSpace(out) != "[]" {
 		t.Fatalf("file log on an untracked file = %d %q", code, out)
 	}
-	if out, code := quiet(t, func() int { return run([]string{"file", "show", f + "@" + first[:7]}) }); code != 0 || out != "project guidance\n" {
+	if out, code := quiet(t, func() int { return run([]string{"vault", "file", "show", f + "@" + first[:7]}) }); code != 0 || out != "project guidance\n" {
 		t.Fatalf("file show at first = %d %q", code, out)
 	}
-	if out, code := quiet(t, func() int { return run([]string{"file", "show", f}) }); code != 0 || out != "changed\n" {
+	if out, code := quiet(t, func() int { return run([]string{"vault", "file", "show", f}) }); code != 0 || out != "changed\n" {
 		t.Fatalf("file show now = %d %q", code, out)
 	}
 }
@@ -464,7 +464,7 @@ func TestFileLogEmptyRepo(t *testing.T) {
 	f := filepath.Join(dir, "CLAUDE.md")
 	os.WriteFile(f, []byte("new\n"), 0o644)
 	gitT(t, dir, "add", "CLAUDE.md")
-	if out, code := quiet(t, func() int { return run([]string{"file", "log", f, "--json"}) }); code != 0 || strings.TrimSpace(out) != "[]" {
+	if out, code := quiet(t, func() int { return run([]string{"vault", "file", "log", f, "--json"}) }); code != 0 || strings.TrimSpace(out) != "[]" {
 		t.Fatalf("file log in a repo with no commits = %d %q", code, out)
 	}
 }
@@ -473,15 +473,15 @@ func TestFileShowRevisions(t *testing.T) {
 	_, proj := harnessSandbox(t)
 	f := filepath.Join(proj, "CLAUDE.md")
 	gitT(t, proj, "update-ref", "refs/remotes/origin/main", "HEAD")
-	if out, code := quiet(t, func() int { return run([]string{"file", "show", f + "@origin/main"}) }); code != 0 || out != "project guidance\n" {
+	if out, code := quiet(t, func() int { return run([]string{"vault", "file", "show", f + "@origin/main"}) }); code != 0 || out != "project guidance\n" {
 		t.Fatalf("file show @origin/main = %d %q", code, out)
 	}
-	if msg, code := capture(t, &os.Stderr, func() int { return run([]string{"file", "show", f + "@nope"}) }); code != 1 || !strings.Contains(msg, "nope: unknown revision") {
+	if msg, code := capture(t, &os.Stderr, func() int { return run([]string{"vault", "file", "show", f + "@nope"}) }); code != 1 || !strings.Contains(msg, "nope: unknown revision") {
 		t.Fatalf("file show at a bad revision = %d %q", code, msg)
 	}
 	added := filepath.Join(proj, "added.md")
 	os.WriteFile(added, []byte("later\n"), 0o644)
-	if msg, code := capture(t, &os.Stderr, func() int { return run([]string{"file", "show", added + "@HEAD"}) }); code != 1 || !strings.Contains(msg, "added.md does not exist at HEAD") {
+	if msg, code := capture(t, &os.Stderr, func() int { return run([]string{"vault", "file", "show", added + "@HEAD"}) }); code != 1 || !strings.Contains(msg, "added.md does not exist at HEAD") {
 		t.Fatalf("file show of a file missing at the revision = %d %q", code, msg)
 	}
 }
@@ -520,13 +520,13 @@ func TestFileLogThroughVaultLink(t *testing.T) {
 		t.Fatalf("vault add exited %d: %s", code, out)
 	}
 	f := filepath.Join(skill, "SKILL.md")
-	out, code := quiet(t, func() int { return run([]string{"file", "log", f, "--json"}) })
+	out, code := quiet(t, func() int { return run([]string{"vault", "file", "log", f, "--json"}) })
 	var commits []fileCommit
 	if code != 0 || json.Unmarshal([]byte(out), &commits) != nil || len(commits) != 1 || !strings.Contains(commits[0].Subject, "add skills/recomp") {
 		t.Fatalf("file log through the vault link = %d %s", code, out)
 	}
 	os.WriteFile(f, []byte("edited\n"), 0o644)
-	if out, code := quiet(t, func() int { return run([]string{"file", "show", f + "@" + commits[0].Short}) }); code != 0 || out != "original\n" {
+	if out, code := quiet(t, func() int { return run([]string{"vault", "file", "show", f + "@" + commits[0].Short}) }); code != 0 || out != "original\n" {
 		t.Fatalf("file show through the vault link = %d %q", code, out)
 	}
 }

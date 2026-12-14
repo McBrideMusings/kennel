@@ -36,7 +36,7 @@ func failClosed(target, format string, a ...any) int {
 
 // hookUsage lists `kennel hook list`, the table of Claude's hooks and where
 // each goes, and the commands generated hook files and settings.json call.
-const hookUsage = "usage: kennel hook list [codex|pi] | kennel hook codex|pi -- <command…> | kennel hook context | kennel hook vault"
+const hookUsage = "usage: kennel hook list [codex|pi [--claude-home <dir>]] | kennel hook codex|pi -- <command…> | kennel hook context | kennel hook vault"
 
 func cmdHook(args []string) int {
 	if len(args) > 0 {
@@ -49,7 +49,11 @@ func cmdHook(args []string) int {
 		case "vault":
 			return vaultHook(args[1:])
 		case "list":
-			if len(args) > 2 || (len(args) == 2 && args[1] != "codex" && args[1] != "pi") {
+			home := ""
+			if len(args) == 4 && args[2] == "--claude-home" {
+				home, args = args[3], args[:2]
+			}
+			if len(args) > 2 || (len(args) == 2 && args[1] != "codex" && args[1] != "pi") || home != "" && len(args) != 2 {
 				return failf(hookUsage)
 			}
 			cfg, err := loadConfig()
@@ -57,7 +61,10 @@ func cmdHook(args []string) int {
 				return failf("%v", err)
 			}
 			if len(args) == 2 {
-				return hookList(cfg, args[1])
+				if home == "" {
+					home = toolBase(cfg, "claude")
+				}
+				return hookList(cfg, args[1], home)
 			}
 			// The table of every Claude hook, its tag and where it goes.
 			exe, err := selfPath()

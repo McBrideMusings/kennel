@@ -10,44 +10,51 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 )
 
 const usage = `kennel — route directories to coding-agent profiles
 
-  kennel use work --until 3h               this repo uses the work accounts for 3 hours
-  kennel which                             the profile and homes this folder gets, and why
+  kennel route work 3h                     this repo uses the work profile for 3 hours
+  kennel route --clear                     remove this repo's assignment
   kennel doctor --fix                      create what config asks for, then check everything
 
-  kennel use <profile> [<path>] [tool...] [--until <when> | --permanent]
-                                           route a path, or this folder's repo (until 1d unless told)
-  kennel route list|rm|prune               list and delete routes
-  kennel which [dir]                       the profile and homes a directory gets
+  kennel route <profile> [<path>] [tool...] [<end>]
+                                           route a path, or this folder's repo (permanent unless given an end)
+  kennel route [--all]                     what this folder gets and why, or every assignment
+  kennel route --clear [<path>]            remove the assignment on one directory
+  kennel profile [--json]                  each profile and the folder it uses for each tool
+  kennel profile add|set|rm                create, change or delete a profile in config.toml
+  kennel status                            this folder's route, the vault's sync state, doctor's problem count
   kennel doctor [--fix] [--json]           check, or fix then check, this machine against the config
   kennel share add|rm|undo|prune           cross-tool links in [shares]
   kennel vault ls|add|install|rm|sync|...  the synced skills, snippets and hooks
   kennel build                             write each [builds] file from its vault recipe
   kennel context [list] | rex-place        session-start text per runtime environment (Rex, Wheel)
-  kennel harness show|recent               what Claude, Codex or pi gets in a scope
-  kennel file log|show   kennel compat     a file's history; what each harness supports
-  kennel homes <tool>    kennel init <sh>  each profile's home; the shell hook
+  kennel harness show|recent|compat        what Claude, Codex or pi gets in a scope, and what each supports
+  kennel shell <sh>                        the shell hook
   kennel help all                          every command and flag
   kennel help config                       the config file format
 `
 
 const usageAll = `kennel — every command
 
-  kennel use <profile> [<path>] [tool...] [--until <when> | --permanent]
-                                           route a path, or this folder's repo or the folder
-                                           (until 1d unless told); the path / is every folder
-                                           with no route of its own
-  kennel route list                        routes and profiles
-  kennel route rm <path>                   delete a directory's route
-  kennel route prune                       delete expired routes now
-  kennel which [dir]                       the profile and homes a directory gets
-  kennel homes <tool>                      each profile's home for one tool, tab-separated
+  kennel route <profile> [<path>] [tool...] [<end>]
+                                           route a path, or this folder's repo or the folder, until <end>
+                                           or for good when none is given; the path / is every folder
+                                           with no route of its own. A directory holds one assignment
+                                           per tool: a new one replaces the old.
+  kennel route --clear [<path>]            remove every assignment on that one directory (never a parent's)
+  kennel route                             the profile and homes this directory gets, and the rows that give them
+  kennel route --all                       every assignment
+  kennel profile                           each profile and the folder it uses for each tool
+  kennel profile add <name> <tool>=<folder>...
+                                           add a [profiles.<name>] table to config.toml
+  kennel profile set <name> <tool> <folder>
+                                           set one tool's folder in a profile
+  kennel profile rm <name>                 delete a profile's table
+  kennel status                            this directory's route, the vault's sync state and doctor's problem count
   kennel share undo|prune [share [item]]   remove the cross-tool links in [shares], or only orphans
   kennel share add|rm <share> <item>... | --link <path>...
                                            add or remove a share's items or links and their links
@@ -59,12 +66,11 @@ const usageAll = `kennel — every command
                                            and this shell; --fix first creates what is missing (never deletes)
   kennel build                             write each [builds] file from its vault recipe; an edited
                                            build's parts go back to their snippets and recipe first
-  kennel compat [--json]                   what kennel does with each syncable element in Claude, Codex and pi
   kennel vault add <path> [--kind statusline|hook|recipe]
                                            move a skill folder, snippet, script or recipe into the vault, link it back
-  kennel vault install <item> <claude|codex|pi> [--project <dir>]
-                                           link a vault skill into a harness's global or project skills,
-                                           or a status line into Claude's home and its statusLine
+  kennel vault install <item> <claude|codex|pi> [--profile <name> | --tool] [--project <dir>]
+                                           install a vault item into a profile's folder (the personal profile by
+                                           default), or every profile of the tool with --tool
   kennel vault rm <item>                   remove a vault item no link points at
   kennel vault copy <item> <path>          copy a vault item into a project, recorded in [copied]
   kennel vault update <path>               bring a recorded copy to the item's last commit
@@ -73,16 +79,16 @@ const usageAll = `kennel — every command
   kennel vault venv <skill> | --build      a skill's venv folder and state; build the venvs not current
   kennel vault log <item>                  a vault skill or snippet's commits
   kennel vault show <item>[@<rev>]         a vault item's files at a commit
+  kennel vault file log <path> [--json]    the commits that touched a file
+  kennel vault file show <path>[@<rev>]    a file's text now or at a commit
   kennel vault commit --session <id> --harness <h> <file>
                                            commit one vault file an agent edited
   kennel vault sync                        merge with [vault] home and push; conflicts go to .conflicts/<host>/
-  kennel vault status [--json]             commits ahead of and behind home, and each conflict copy
   kennel harness show <skills|guidance|permissions|hooks|mcp|statusline> [--scope global|<dir>] [--harness claude|codex|pi] [--json]
                                            what one harness gets globally or in a project
   kennel harness recent [--json]           the directories Claude sessions ran in, newest first
-  kennel file log <path> [--json]          the commits that touched a file
-  kennel file show <path>[@<rev>]          a file's text now or at a commit
-  kennel init zsh|bash|fish                the hook ~/.zshrc, ~/.bashrc or config.fish evaluates
+  kennel harness compat [--json]           what kennel does with each syncable element in Claude, Codex and pi
+  kennel shell zsh|bash|fish               the hook ~/.zshrc, ~/.bashrc or config.fish evaluates
   kennel help [config|all]                 the config file format, or this list
 
 Called by shells, hooks and harnesses, not typed:
@@ -93,10 +99,7 @@ Called by shells, hooks and harnesses, not typed:
   kennel hook vault                        the edit hook: commit the vault file a PostToolUse payload names
   kennel mcp                               the harness app as a stdio MCP server
 
-Older names still run: link and setup apply and share apply (doctor --fix), setup plan
-(doctor, hook list), share plan (doctor), setup list (hook list), vault hook, context hook.
-
-  when: ` + whenHelp + `
+  end: ` + whenHelp + `
 `
 
 const configHelp = `Config: ~/.config/kennel/config.toml (KENNEL_CONFIG_DIR moves the directory)
@@ -153,7 +156,7 @@ func main() { os.Exit(run(os.Args[1:])) }
 
 func run(args []string) int {
 	if len(args) == 0 {
-		args = []string{"route", "list"}
+		args = []string{"status"}
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -170,19 +173,15 @@ func run(args []string) int {
 		return cmdHook(args[1:])
 	case "vault":
 		return cmdVault(args[1:])
-	case "file":
-		return cmdFile(args[1:])
 	case "mcp":
 		return cmdMCP(args[1:])
-	case "compat":
-		return cmdCompat(args[1:])
 	case "context":
 		return cmdContext(args[1:])
-	case "init":
+	case "shell":
 		if len(args) != 2 || (args[1] != "zsh" && args[1] != "bash" && args[1] != "fish") {
-			return failf("usage: kennel init zsh|bash|fish")
+			return failf("usage: kennel shell zsh|bash|fish")
 		}
-		return cmdInit(args[1])
+		return cmdShell(args[1])
 	}
 
 	cfg, err := loadConfig()
@@ -195,28 +194,12 @@ func run(args []string) int {
 			return failf("usage: kennel env [fish]")
 		}
 		return cmdEnv(cfg, len(args) == 2)
-	case "which":
-		dir := "."
-		if len(args) > 1 {
-			dir = args[1]
-		}
-		return cmdWhich(cfg, dir)
 	case "route":
 		return cmdRoute(cfg, args[1:])
-	case "use":
-		return cmdUse(cfg, args[1:])
-	case "homes":
-		if len(args) != 2 {
-			return failf("usage: kennel homes <tool>")
-		}
-		return cmdHomes(cfg, args[1])
-	case "link":
-		only := ""
-		if len(args) > 1 {
-			only = args[1]
-		}
-		fmt.Fprintln(os.Stderr, "kennel: `kennel link` is now part of `kennel doctor --fix`")
-		return cmdLink(cfg, only)
+	case "profile":
+		return cmdProfile(cfg, args[1:])
+	case "status":
+		return cmdStatus(cfg, args[1:])
 	case "share":
 		if len(args) < 2 {
 			return failf(shareUsage)
@@ -225,8 +208,6 @@ func run(args []string) int {
 			return cmdShareEdit(cfg, args[1], args[2:])
 		}
 		return cmdShare(cfg, args[1], args[2:])
-	case "setup":
-		return cmdSetup(cfg, args[1:])
 	case "harness":
 		return cmdHarness(cfg, args[1:])
 	case "doctor":
@@ -238,8 +219,8 @@ func run(args []string) int {
 }
 
 // commands are the top-level words run accepts, for typo suggestions.
-var commands = []string{"use", "route", "which", "homes", "doctor", "share", "vault",
-	"context", "harness", "file", "compat", "init", "help", "env", "hook", "mcp", "link", "setup", "build"}
+var commands = []string{"route", "profile", "status", "doctor", "share", "vault",
+	"context", "harness", "shell", "help", "env", "hook", "mcp", "build"}
 
 // unknownCommand names the nearest command and runs nothing.
 func unknownCommand(word string) int {
@@ -277,13 +258,13 @@ func editDistance(a, b string) int {
 	return prev[len(b)]
 }
 
-// cmdInit prints the hook for one shell. It calls this binary by absolute
+// cmdShell prints the hook for one shell. It calls this binary by absolute
 // path so the hook works before PATH is set up and in shells that change PATH.
 // Each hook also wraps kennel so a route change applies at once. The wrapper
 // repeats the env call rather than calling the hook function: the Claude Code
 // Bash tool's shell snapshot keeps kennel() but drops underscore-prefixed
 // functions.
-func cmdInit(shell string) int {
+func cmdShell(shell string) int {
 	exe, err := selfPath()
 	if err != nil {
 		return failf("%v", err)
@@ -369,409 +350,6 @@ func cmdEnv(cfg *Config, fish bool) int {
 		}
 	}
 	envLines(cfg, routed, fish)
-	return 0
-}
-
-func cmdWhich(cfg *Config, dir string) int {
-	abs, err := filepath.Abs(expand(dir))
-	if err != nil {
-		return failf("%v", err)
-	}
-	lines, err := readRoutes()
-	if err != nil {
-		return failf("%v", err)
-	}
-	routed := resolve(cfg, lines, abs)
-	fmt.Printf("profile\t%s\n", routedProfiles(cfg, routed))
-	for _, name := range cfg.toolNames() {
-		t := cfg.Tools[name]
-		if h := cfg.Profiles[routed[name]][name]; h != "" {
-			fmt.Printf("%s\t%s=%s\n", name, t.Env, h)
-		} else {
-			fmt.Printf("%s\t%s unset (default home)\n", name, t.Env)
-		}
-	}
-	if sum := envSummary(cfg, routed); sum != "" {
-		fmt.Printf("env\t%s\n", sum)
-	}
-	return 0
-}
-
-// routedProfiles names the one profile every tool gets, or each tool's when
-// they differ.
-func routedProfiles(cfg *Config, routed map[string]string) string {
-	shown := func(p string) string {
-		if p == "" {
-			return "(no route)"
-		}
-		return p
-	}
-	names := cfg.toolNames()
-	var parts []string
-	same := true
-	for _, name := range names {
-		parts = append(parts, name+"="+shown(routed[name]))
-		same = same && routed[name] == routed[names[0]]
-	}
-	if same && len(names) > 0 {
-		return shown(routed[names[0]])
-	}
-	return strings.Join(parts, " ")
-}
-
-// cmdHomes prints `<profile>\t<home>` for every profile, for scripts that
-// act on each account's files. A profile without a home of its own for the
-// tool prints the base home.
-func cmdHomes(cfg *Config, tool string) int {
-	t, ok := cfg.Tools[tool]
-	if !ok {
-		return failf("no [tools.%s] in %s", tool, cfg.Path)
-	}
-	for _, prof := range cfg.profileNames() {
-		h, ok := cfg.Profiles[prof][tool]
-		if !ok {
-			h = t.Base
-		}
-		fmt.Printf("%s\t%s\n", prof, h)
-	}
-	return 0
-}
-
-func cmdRoute(cfg *Config, args []string) int {
-	sub := "list"
-	if len(args) > 0 {
-		sub, args = args[0], args[1:]
-	}
-	switch sub {
-	case "list", "ls":
-		return routeList(cfg)
-	case "rm", "remove":
-		if len(args) != 1 {
-			return failf("usage: kennel route rm <path>")
-		}
-		return routeRemove(cfg, args[0])
-	case "prune":
-		dropped, err := dropExpired()
-		if err != nil {
-			return failf("%v", err)
-		}
-		for _, l := range dropped {
-			for _, one := range perTool(cfg, l) {
-				fmt.Printf("dropped expired route: %s\n", one.format())
-			}
-		}
-		if len(dropped) == 0 {
-			fmt.Println("nothing expired")
-		}
-		return 0
-	}
-	return failf("unknown route command %q (list, rm, prune; `kennel use` adds one)", sub)
-}
-
-func routeList(cfg *Config) int {
-	lines, err := readRoutes()
-	if err != nil {
-		return failf("%v", err)
-	}
-	now := clock()
-	fmt.Printf("Routes (%s):\n", tilde(routesPath()))
-	any := false
-	for _, l := range lines {
-		if l.bad != "" {
-			fmt.Printf("  [IGNORED — unreadable] %s\n", l.bad)
-		}
-		if !l.isRoute() {
-			continue
-		}
-		any = true
-		status := ""
-		if l.expires != "" {
-			t, _ := expiryTime(l.expires)
-			if l.expired(now) {
-				status = " [EXPIRED " + t.Local().Format("2006-01-02 15:04") + " — dropped on the next cd]"
-			} else {
-				status = " [until " + t.Local().Format("2006-01-02 15:04") + "]"
-			}
-		}
-		if _, ok := cfg.Profiles[l.profile]; !ok {
-			status = " [IGNORED — no such profile]" + status
-		}
-		if unknown := unknownTools(cfg, l); len(unknown) > 0 {
-			status = " [IGNORED for " + strings.Join(unknown, ", ") + " — no such tool]" + status
-		}
-		shown := l.profile
-		if len(l.tools) > 0 {
-			shown += " (" + strings.Join(l.tools, ", ") + ")"
-		}
-		fmt.Printf("  %-45s → %s%s\n", l.path, shown, status)
-	}
-	if !any {
-		fmt.Println("  (none)")
-	}
-	fmt.Printf("Profiles (%s):\n", tilde(cfg.Path))
-	for _, prof := range cfg.profileNames() {
-		var parts []string
-		for _, name := range cfg.toolNames() {
-			if h, ok := cfg.Profiles[prof][name]; ok {
-				parts = append(parts, name+"="+tilde(h))
-			}
-		}
-		if len(parts) == 0 {
-			parts = []string{"(every tool on its default home)"}
-		}
-		fmt.Printf("  %-12s %s\n", prof, strings.Join(parts, "  "))
-	}
-	return 0
-}
-
-// unknownTools lists the tools a row names that config.toml has no block for.
-func unknownTools(cfg *Config, l routeLine) []string {
-	var out []string
-	for _, t := range l.tools {
-		if _, ok := cfg.Tools[t]; !ok {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-// routeArgs is what use reads: the profile, the path when one is given, the
-// tools the row routes, and how long it lasts.
-type routeArgs struct {
-	profile   string
-	path      string
-	tools     []string
-	until     string
-	permanent bool
-}
-
-// parseRouteArgs reads `<profile> [<path>] [tool...] [--until <when> |
-// --permanent]`. A path starts with /, ~ or . so no tool name reads as one. A
-// word that is not a tool is refused, with the --until form when it reads as
-// an end time, or the ./ form when it names a folder here.
-func parseRouteArgs(cfg *Config, args []string) (routeArgs, error) {
-	var r routeArgs
-	var pos []string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "-p" || a == "--permanent":
-			r.permanent = true
-		case a == "--until":
-			if i+1 == len(args) || strings.TrimSpace(args[i+1]) == "" {
-				return r, fmt.Errorf("--until needs an end time: %s", whenHelp)
-			}
-			i++
-			r.until = args[i]
-		case strings.HasPrefix(a, "--until="):
-			r.until = strings.TrimPrefix(a, "--until=")
-			if strings.TrimSpace(r.until) == "" {
-				return r, fmt.Errorf("--until needs an end time: %s", whenHelp)
-			}
-		case strings.HasPrefix(a, "-") && a != "-":
-			return r, fmt.Errorf("unknown flag %s", a)
-		default:
-			pos = append(pos, a)
-		}
-	}
-	if len(pos) == 0 {
-		return r, fmt.Errorf("no profile given")
-	}
-	r.profile = pos[0]
-	if _, ok := cfg.Profiles[r.profile]; !ok {
-		return r, fmt.Errorf("no [profiles.%s] in %s (profiles: %s)", r.profile, cfg.Path, strings.Join(cfg.profileNames(), ", "))
-	}
-	rest := pos[1:]
-	if len(rest) > 0 && isPathArg(rest[0]) {
-		r.path, rest = rest[0], rest[1:]
-	}
-	for _, a := range rest {
-		if isPathArg(a) {
-			return r, fmt.Errorf("put the path right after the profile, and give it once")
-		}
-		if _, ok := cfg.Tools[a]; ok {
-			if !slices.Contains(r.tools, a) {
-				r.tools = append(r.tools, a)
-			}
-			continue
-		}
-		if strings.EqualFold(a, "until") {
-			return r, fmt.Errorf("give an end time with --until <when>: %s", whenHelp)
-		}
-		if _, err := parseWhen(a, clock()); err == nil {
-			return r, fmt.Errorf("%q is not a tool; give an end time with --until %s", a, a)
-		}
-		if fi, err := os.Stat(a); err == nil && fi.IsDir() {
-			return r, fmt.Errorf("%q is not a tool; to route that folder, write ./%s", a, a)
-		}
-		return r, fmt.Errorf("%q is not a tool (tools: %s)", a, strings.Join(cfg.toolNames(), ", "))
-	}
-	if r.permanent && r.until != "" {
-		return r, fmt.Errorf("give --until or --permanent, not both")
-	}
-	return r, nil
-}
-
-func isPathArg(a string) bool { return a == "." || a == "~" || strings.HasPrefix(a, "/") || strings.HasPrefix(a, "~/") || strings.HasPrefix(a, "./") || strings.HasPrefix(a, "../") || a == ".." }
-
-// cmdUse routes a path, or with none the folder kennel would match from here:
-// the main repo's root inside a repo or linked worktree, else the folder itself.
-func cmdUse(cfg *Config, args []string) int {
-	r, err := parseRouteArgs(cfg, args)
-	if err != nil {
-		return failf("%v\n%s", err, useUsage)
-	}
-	path := r.path
-	if path == "" {
-		dir, err := os.Getwd()
-		if err != nil {
-			return failf("%v", err)
-		}
-		path = tilde(matchDir(dir))
-	} else if path, err = normalizeRoutePath(path); err != nil {
-		return failf("%v", err)
-	}
-	return addRoute(cfg, path, r)
-}
-
-const useUsage = "usage: kennel use <profile> [<path>] [tool...] [--until <when> | --permanent]"
-
-// untilText is the end of a route as the commands print it.
-func untilText(expires string) string {
-	if t, ok := expiryTime(expires); ok {
-		return " (until " + t.Local().Format("2006-01-02 15:04 MST") + ")"
-	}
-	return " (permanent)"
-}
-
-// addRoute writes the rows r asks for at path. Each row already at path
-// gives up the tools a new row takes, so a narrower switch leaves the other
-// tools where they were.
-func addRoute(cfg *Config, path string, r routeArgs) int {
-	now := clock()
-	lines, err := readRoutes()
-	if err != nil {
-		return failf("%v", err)
-	}
-	var rows []routeLine
-	tools := r.tools
-	if len(tools) == len(cfg.toolNames()) {
-		tools = nil
-	}
-	switch {
-	case r.permanent:
-		rows = []routeLine{{path: path, profile: r.profile, tools: tools}}
-	default:
-		when := r.until
-		if when == "" {
-			when = "1d"
-		}
-		t, err := parseWhen(when, now)
-		if err != nil {
-			return failf("%v", err)
-		}
-		rows = []routeLine{{path: path, profile: r.profile, tools: tools, expires: t.UTC().Format(time.RFC3339)}}
-	}
-
-	if lines == nil {
-		for _, h := range strings.Split(strings.TrimRight(routesHeader, "\n"), "\n") {
-			lines = append(lines, routeLine{raw: h})
-		}
-	}
-	// Rows at one path stack and the newest wins tool by tool, so a short
-	// switch falls back to the row under it when it expires. A row a new one
-	// covers for every tool it routes, for as long as it lasts, can never win
-	// again and goes.
-	for _, w := range rows {
-		var kept []routeLine
-		for _, l := range lines {
-			if l.isRoute() && samePath(l.path, path) && shadows(cfg, w, l) {
-				logf("route replaced: %s -> %s", l.format(), w.format())
-				for _, one := range perTool(cfg, l) {
-					fmt.Printf("Replaced: %s\n", one.format())
-				}
-				continue
-			}
-			kept = append(kept, l)
-		}
-		lines = append(kept, w)
-	}
-	if err := writeRoutes(lines); err != nil {
-		return failf("%v", err)
-	}
-	for _, w := range rows {
-		logf("route added: %s", w.format())
-		for _, one := range perTool(cfg, w) {
-			until := untilText(one.expires)
-			fmt.Printf("Added: %s%s\n", one.format(), until)
-		}
-	}
-	return 0
-}
-
-// perTool splits a row into one per tool it routes, which is how every command
-// that changes routes prints it. With no tools configured it is the row itself.
-func perTool(cfg *Config, l routeLine) []routeLine {
-	var out []routeLine
-	for _, t := range l.effectiveTools(cfg) {
-		one := l
-		one.tools = []string{t}
-		out = append(out, one)
-	}
-	if out == nil {
-		out = []routeLine{l}
-	}
-	return out
-}
-
-// shadows reports whether row n, added after old at the same path, wins every
-// tool old routes for all of old's life.
-func shadows(cfg *Config, n, old routeLine) bool {
-	for _, t := range old.effectiveTools(cfg) {
-		if !n.routes(t) {
-			return false
-		}
-	}
-	if n.expires == "" {
-		return true
-	}
-	if old.expires == "" {
-		return false
-	}
-	nt, _ := expiryTime(n.expires)
-	ot, _ := expiryTime(old.expires)
-	return !ot.After(nt)
-}
-
-func routeRemove(cfg *Config, p string) int {
-	path, err := normalizeRoutePath(p)
-	if err != nil {
-		return failf("%v", err)
-	}
-	lines, err := readRoutes()
-	if err != nil {
-		return failf("%v", err)
-	}
-	var kept []routeLine
-	removed := 0
-	for _, l := range lines {
-		// Compare the path field only, so `rm work` can't match a profile name.
-		if l.isRoute() && samePath(l.path, path) {
-			logf("route removed: %s", l.format())
-			for _, one := range perTool(cfg, l) {
-				fmt.Printf("Removed: %s\n", one.format())
-			}
-			removed++
-			continue
-		}
-		kept = append(kept, l)
-	}
-	if removed == 0 {
-		return failf("no route for %s", path)
-	}
-	if err := writeRoutes(kept); err != nil {
-		return failf("%v", err)
-	}
 	return 0
 }
 
@@ -880,7 +458,7 @@ func cmdDoctor(cfg *Config, args []string) int {
 	if fix {
 		doctorFix(cfg)
 	}
-	r := doctorChecks(cfg)
+	r := doctorChecks(cfg, true)
 	if asJSON {
 		b, _ := json.MarshalIndent(r, "", "  ")
 		fmt.Println(string(b))
@@ -924,7 +502,16 @@ func confirm() io.Writer {
 func doctorFix(cfg *Config) {
 	fixing = true
 	defer func() { fixing = false }()
-	linkProfiles(cfg, "")
+	if v, err := openVault(); err == nil {
+		materializeUnshared(cfg, v)
+		if next, err := loadConfig(); err == nil {
+			*cfg = *next
+		}
+		linkProfiles(cfg, "")
+		syncInstalls(cfg, v)
+	} else {
+		linkProfiles(cfg, "")
+	}
 	if len(cfg.Shares) > 0 {
 		applyShares(cfg, nil)
 	}
@@ -946,7 +533,9 @@ func doctorFix(cfg *Config) {
 	}
 }
 
-func doctorChecks(cfg *Config) *doctorReport {
+// doctorChecks runs every check; trust adds the Codex hook-trust check, which
+// starts codex.
+func doctorChecks(cfg *Config, trust bool) *doctorReport {
 	r := &doctorReport{}
 	note := r.note
 
@@ -986,6 +575,19 @@ func doctorChecks(cfg *Config) *doctorReport {
 		note(c.state == linkOK, "%s %s", c.label, c.describe())
 	}
 
+	r.section("Installs")
+	if len(cfg.Installed) == 0 {
+		r.info("no vault item is recorded as installed in a profile ([installed])")
+	} else if v, err := openVault(); err != nil {
+		note(false, "%v", err)
+	} else {
+		miss := missingInstalls(cfg, v)
+		note(len(miss) == 0, "%d recorded item(s) are linked into every home they name", len(cfg.Installed))
+		for _, m := range miss {
+			note(false, "%s; run `kennel doctor --fix`", m)
+		}
+	}
+
 	r.section("Setup")
 	if exe, err := selfPath(); err != nil {
 		note(false, "%v", err)
@@ -1003,7 +605,9 @@ func doctorChecks(cfg *Config) *doctorReport {
 			note(!o.changed() && o.Problem == "", "%s: %s %s", o.Target, tilde(o.Path), state)
 		}
 	}
-	doctorCodexTrust(cfg, r)
+	if trust {
+		doctorCodexTrust(cfg, r)
+	}
 
 	r.section("Vault")
 	doctorVault(cfg, r)
@@ -1061,11 +665,11 @@ func doctorChecks(cfg *Config) *doctorReport {
 func initHint(shell string) string {
 	switch filepath.Base(shell) {
 	case "bash":
-		return "~/.bashrc does not run `eval \"$(kennel init bash)\"`"
+		return "~/.bashrc does not run `eval \"$(kennel shell bash)\"`"
 	case "fish":
-		return "~/.config/fish/config.fish does not run `kennel init fish | source`"
+		return "~/.config/fish/config.fish does not run `kennel shell fish | source`"
 	}
-	return "~/.zshrc does not run `eval \"$(kennel init zsh)\"`"
+	return "~/.zshrc does not run `eval \"$(kennel shell zsh)\"`"
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

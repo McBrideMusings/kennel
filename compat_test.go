@@ -64,7 +64,7 @@ func TestRequireSupport(t *testing.T) {
 // kennel compat prints one row per element with each harness's support, and
 // --json carries the same cells.
 func TestCmdCompat(t *testing.T) {
-	out, code := quiet(t, func() int { return run([]string{"compat"}) })
+	out, code := quiet(t, func() int { return run([]string{"harness", "compat"}) })
 	if code != 0 {
 		t.Fatalf("compat exited %d", code)
 	}
@@ -77,12 +77,12 @@ func TestCmdCompat(t *testing.T) {
 			t.Errorf("text output lacks %s's row or reason:\n%s", r.Element, out)
 		}
 	}
-	js, code := quiet(t, func() int { return run([]string{"compat", "--json"}) })
+	js, code := quiet(t, func() int { return run([]string{"harness", "compat", "--json"}) })
 	var got []compatRow
 	if code != 0 || json.Unmarshal([]byte(js), &got) != nil || !slices.Equal(got, compat) {
 		t.Fatalf("compat --json: exit %d, %s", code, js)
 	}
-	if _, code := capture(t, &os.Stderr, func() int { return run([]string{"compat", "x"}) }); code != 1 {
+	if _, code := capture(t, &os.Stderr, func() int { return run([]string{"harness", "compat", "x"}) }); code != 1 {
 		t.Errorf("compat x exited %d, want 1", code)
 	}
 }

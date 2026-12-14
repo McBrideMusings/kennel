@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,12 +58,11 @@ func TestVaultReportsLinksToRemovedItems(t *testing.T) {
 
 	// Case 3: status lists it without the network.
 	w.config("b", vaultConfig+"\n[vault]\nhome = \""+filepath.Join(w.root, "missing.git")+"\"\n")
-	if st := w.run(0, "status"); !strings.Contains(st, "dangling "+want) {
-		t.Fatalf("status offline:\n%s", st)
+	if st := vaultDoctor(t); !strings.Contains(st, want) {
+		t.Fatalf("doctor offline:\n%s", st)
 	}
-	var st vaultState
-	if err := json.Unmarshal([]byte(w.run(0, "status", "--json")), &st); err != nil || len(st.Dangling) != 1 || st.Dangling[0].Item != "skills/grill-me" {
-		t.Fatalf("status --json dangling = %+v, %v", st.Dangling, err)
+	if st := vaultStateNow(t); len(st.Dangling) != 1 || st.Dangling[0].Item != "skills/grill-me" {
+		t.Fatalf("state dangling = %+v", st.Dangling)
 	}
 
 	// Case 2: doctor fails the line and names the unlink that keeps a copy.

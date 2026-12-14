@@ -82,16 +82,17 @@ type HooksOptIn struct {
 }
 
 type Config struct {
-	Path     string
-	Hooks    HooksOptIn
-	Shares   map[string]*Share
-	Tools    map[string]*Tool
-	Profiles map[string]map[string]string   // profile → tool → home
-	Shared   map[string]map[string][]string // profile → tool → its own shared list, when it has one
-	Copied   map[string]copyOrigin          // a copy's absolute path → the vault item and commit it came from
-	Contexts map[string]*AgentContext       // [contexts] merged over the built-ins
-	Builds   map[string]string              // a built file's absolute path → its vault recipe, recipes/<name>.md
-	Env      map[string]*ProfileEnv         // profile → the variables a folder routed to it gets
+	Path      string
+	Hooks     HooksOptIn
+	Shares    map[string]*Share
+	Tools     map[string]*Tool
+	Profiles  map[string]map[string]string   // profile → tool → home
+	Shared    map[string]map[string][]string // profile → tool → its own shared list, when it has one
+	Copied    map[string]copyOrigin          // a copy's absolute path → the vault item and commit it came from
+	Installed map[string][]string            // a vault item → the homes it is installed in: "<tool>" for every profile of the tool, "<tool>/<profile>" for one
+	Contexts  map[string]*AgentContext       // [contexts] merged over the built-ins
+	Builds    map[string]string              // a built file's absolute path → its vault recipe, recipes/<name>.md
+	Env       map[string]*ProfileEnv         // profile → the variables a folder routed to it gets
 }
 
 // copyOrigin is a [copied] value, "vault:<item>@<sha>": the vault item a copy
@@ -191,15 +192,16 @@ type rawVault struct {
 }
 
 type rawConfig struct {
-	Vault    rawVault                          `toml:"vault"`
-	Hooks    HooksOptIn                        `toml:"hooks"`
-	Shares   map[string]rawShare               `toml:"shares"`
-	Tools    map[string]rawTool                `toml:"tools"`
-	Profiles map[string]map[string]profileTool `toml:"profiles"`
-	Copied   map[string]string                 `toml:"copied"`
-	Contexts map[string]rawContext             `toml:"contexts"`
-	Builds   map[string]string                 `toml:"builds"`
-	Env      map[string]rawProfileEnv          `toml:"env"`
+	Vault     rawVault                          `toml:"vault"`
+	Hooks     HooksOptIn                        `toml:"hooks"`
+	Shares    map[string]rawShare               `toml:"shares"`
+	Tools     map[string]rawTool                `toml:"tools"`
+	Profiles  map[string]map[string]profileTool `toml:"profiles"`
+	Copied    map[string]string                 `toml:"copied"`
+	Installed map[string]string                 `toml:"installed"`
+	Contexts  map[string]rawContext             `toml:"contexts"`
+	Builds    map[string]string                 `toml:"builds"`
+	Env       map[string]rawProfileEnv          `toml:"env"`
 }
 
 func home() string {
@@ -257,7 +259,7 @@ func loadConfig() (*Config, error) {
 		return nil, fmt.Errorf("%s: unknown key %s", path, und[0])
 	}
 
-	cfg := &Config{Path: path, Hooks: raw.Hooks, Tools: map[string]*Tool{}, Profiles: map[string]map[string]string{}, Shared: map[string]map[string][]string{}, Shares: map[string]*Share{}, Copied: map[string]copyOrigin{}, Builds: map[string]string{}}
+	cfg := &Config{Path: path, Hooks: raw.Hooks, Tools: map[string]*Tool{}, Profiles: map[string]map[string]string{}, Shared: map[string]map[string][]string{}, Shares: map[string]*Share{}, Copied: map[string]copyOrigin{}, Installed: map[string][]string{}, Builds: map[string]string{}}
 	var problems []string
 	cfg.Contexts, problems = buildContexts(raw.Contexts)
 	for p, v := range raw.Copied {
@@ -270,6 +272,13 @@ func loadConfig() (*Config, error) {
 		default:
 			cfg.Copied[abs] = o
 		}
+	}
+	for item, v := range raw.Installed {
+		if !validInstalledItem(item) {
+			problems = append(problems, fmt.Sprintf("[installed] %q must name a vault item, \"skills/<name>\" or \"hooks/<name>\"", item))
+			continue
+		}
+		cfg.Installed[item] = strings.Fields(v)
 	}
 	for p, recipe := range raw.Builds {
 		switch abs := expand(p); {
@@ -331,6 +340,13 @@ func loadConfig() (*Config, error) {
 				problems = append(problems, fmt.Sprintf("[profiles.%s] %s home is the base home; leave %s out of the profile to use the base", prof, tool, tool))
 			}
 			cfg.Profiles[prof][tool] = h
+		}
+	}
+	for _, item := range sortedKeys(cfg.Installed) {
+		for _, t := range cfg.Installed[item] {
+			if msg := cfg.checkInstallTarget(t); msg != "" {
+				problems = append(problems, fmt.Sprintf("[installed] %q: %s", item, msg))
+			}
 		}
 	}
 	broken := map[string]bool{} // shares with a problem of their own sit out the overlap check

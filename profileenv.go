@@ -98,7 +98,7 @@ func envLines(cfg *Config, routed map[string]string, fish bool) {
 	var vals map[string]string
 	var want []string
 	if e := cfg.Env[envProfile(cfg, routed)]; e != nil {
-		vals, _ = readDotenv(e.File) // a missing file leaves its variables unset; `kennel which` shows them
+		vals, _ = readDotenv(e.File) // a missing file leaves its variables unset; `kennel route` shows them
 		want = e.Vars
 	}
 	set := map[string]bool{}

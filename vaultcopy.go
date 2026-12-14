@@ -246,24 +246,52 @@ func modeChanged(d fs.DirEntry, e treeEntry) bool {
 }
 
 // vaultInstall links a vault skill into a harness's skills folder, or a hook
-// into its hooks folder: the global one, or the project's with --project. A
-// status line goes to Claude's home.
+// into its hooks folder. With no flag it fills the personal profile's home;
+// --profile <name> (repeatable) fills those profiles' homes, --tool every
+// profile's of that tool, and the install record in config.toml keeps the
+// choice so doctor --fix fills a profile added later. --project <dir> links
+// into a project instead. A status line goes to Claude's home.
 func vaultInstall(v *vault, args []string) int {
-	const use = "usage: kennel vault install <item> <claude|codex|pi> [--project <dir>]"
-	var pos []string
-	scope := "global"
+	const use = "usage: kennel vault install <item> <claude|codex|pi> [--profile <name>]... | --tool | --project <dir>] [--event <Event> [--matcher <pattern>]]"
+	var pos, profiles []string
+	scope, wholeTool, event, matcher := "global", false, "", ""
 	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--project" && i+1 < len(args):
-			scope = args[i+1]
+		next := func() (string, bool) {
+			if i+1 >= len(args) {
+				return "", false
+			}
 			i++
+			return args[i], true
+		}
+		var ok bool
+		switch {
+		case args[i] == "--project":
+			if scope, ok = next(); !ok {
+				return failf(use)
+			}
+		case args[i] == "--profile":
+			var p string
+			if p, ok = next(); !ok {
+				return failf(use)
+			}
+			profiles = append(profiles, p)
+		case args[i] == "--tool":
+			wholeTool = true
+		case args[i] == "--event":
+			if event, ok = next(); !ok {
+				return failf(use)
+			}
+		case args[i] == "--matcher":
+			if matcher, ok = next(); !ok {
+				return failf(use)
+			}
 		case strings.HasPrefix(args[i], "--"):
 			return failf(use)
 		default:
 			pos = append(pos, args[i])
 		}
 	}
-	if len(pos) != 2 {
+	if len(pos) != 2 || wholeTool && len(profiles) > 0 || scope != "global" && (wholeTool || len(profiles) > 0) || matcher != "" && event == "" {
 		return failf(use)
 	}
 	harness := pos[1]
@@ -286,10 +314,95 @@ func vaultInstall(v *vault, args []string) int {
 	if kind == "statusline" {
 		return installStatusLine(v, rel, scope)
 	}
+	if event != "" && (kind != "hook" || harness != "claude") {
+		return failf("--event registers a hook in Claude's settings.json; %s is not a hook for claude", rel)
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return failf("%v", err)
 	}
+	if scope != "global" {
+		return installIntoProject(v, cfg, rel, kind, harness, scope)
+	}
+	var targets []string
+	switch {
+	case wholeTool:
+		targets = []string{harness}
+	case len(profiles) == 0:
+		targets = []string{harness + "/" + defaultInstallProfile}
+	default:
+		for _, p := range profiles {
+			if t := harness + "/" + p; cfg.checkInstallTarget(t) != "" {
+				return failf("%s", cfg.checkInstallTarget(t))
+			}
+			targets = append(targets, harness+"/"+p)
+		}
+	}
+	if event != "" {
+		for _, t := range targets {
+			for _, h := range targetHomes(cfg, t) {
+				if kindDirLinked(claudeSettingsIn(h)) {
+					return failf("%s is a link into another home, so a hook registered there reaches every profile; give that profile its own settings.json first", tilde(claudeSettingsIn(h)))
+				}
+			}
+		}
+	}
+	if kind == "skill" || kind == "hook" {
+		for _, t := range targets {
+			for _, h := range targetHomes(cfg, t) {
+				if dir := installDir(rel, harness, h); kindDirLinked(dir) {
+					return failf("%s is a link into another home, so an item placed there reaches every profile; take it out of that tool's shared list and run kennel doctor --fix first", tilde(dir))
+				}
+			}
+		}
+	}
+	src, err := os.ReadFile(cfg.Path)
+	if err != nil {
+		return failf("%v", err)
+	}
+	edited, err := setInstalled(src, rel, recordTargets(cfg.Installed[rel], harness, targets))
+	if err != nil {
+		return failf("%s: %v", cfg.Path, err)
+	}
+	if _, err := rewriteConfig(cfg, src, edited); err != nil {
+		return failf("%v", err)
+	}
+	if cfg, err = loadConfig(); err != nil {
+		return failf("%v", err)
+	}
+	v.removeStaleInstall(cfg, rel, harness, targets)
+	bad := 0
+	for _, t := range targets {
+		for _, h := range targetHomes(cfg, t) {
+			if !isDir(h) {
+				if err := os.MkdirAll(h, 0o755); err != nil {
+					return failf("%v", err)
+				}
+			}
+			if err := v.placeInstalled(rel, installDir(rel, harness, h)); err != nil {
+				fmt.Fprintf(os.Stderr, "kennel: %v\n", err)
+				bad++
+			}
+		}
+		fmt.Printf("Installed %s for %s\n", rel, t)
+	}
+	if event != "" {
+		if code := registerHook(cfg, rel, harness, targets, event, matcher); code != 0 {
+			bad++
+		}
+	}
+	if kind == "skill" && bad == 0 {
+		return installVenv(v, filepath.Base(rel))
+	}
+	if bad > 0 {
+		return 1
+	}
+	return 0
+}
+
+// installIntoProject links rel into a project's folder; a project install is
+// not recorded, since it lives in the project and not in a profile.
+func installIntoProject(v *vault, cfg *Config, rel, kind, harness, scope string) int {
 	sc, err := resolveScope(cfg, scope, harness)
 	if err != nil {
 		return failf("%v", err)
@@ -401,9 +514,9 @@ func (v *vault) placeLink(rel, dst string) (already bool, trashed string, err er
 type vaultLink struct {
 	Path      string   `json:"path"`
 	Item      string   `json:"item"`
-	Harnesses []string `json:"harnesses"`         // the harnesses that read the folder it sits in
-	Scope     string   `json:"scope"`             // global, project, or "" when no harness reads its folder
-	Project   string   `json:"project,omitempty"` // the project root, for a project link
+	Harnesses []string `json:"harnesses"`          // the harnesses that read the folder it sits in
+	Scope     string   `json:"scope"`              // global, project, or "" when no harness reads its folder
+	Project   string   `json:"project,omitempty"`  // the project root, for a project link
 	Dangling  bool     `json:"dangling,omitempty"` // the vault no longer holds Item
 }
 
@@ -474,7 +587,7 @@ func linkIndex(v *vault, cfg *Config) (links []vaultLink, stale []string, err er
 	for p := range rec {
 		candidates[p] = true
 	}
-	global := map[string][]string{} // folder -> the harnesses that read it
+	global := map[string][]string{}  // folder -> the harnesses that read it
 	project := map[string][]string{} // folder relative to a project root -> harnesses
 	linksInto := func(kind, h string) bool {
 		c, err := compatCell(kind, h)
@@ -588,6 +701,8 @@ func vaultRm(v *vault, arg string) int {
 	if err != nil {
 		return failf("%v", err)
 	}
+	recorded := recordedLinks(cfg, rel)
+	linked = slices.DeleteFunc(linked, func(p string) bool { return slices.Contains(recorded, p) })
 	if len(linked) > 0 {
 		for _, p := range linked {
 			fmt.Printf("linked    %s\n", tilde(p))
@@ -599,6 +714,24 @@ func vaultRm(v *vault, arg string) int {
 			fmt.Printf("used by   %s\n", u)
 		}
 		return failf("%s is still used by %d recipe or build(s); remove it from those first", rel, len(users))
+	}
+	// The install record's own links go with it, and only a link into the vault.
+	for _, p := range recorded {
+		if got, err := os.Readlink(p); err == nil && got == filepath.Join(v.dir, rel) {
+			os.Remove(p)
+		}
+	}
+	if strings.HasPrefix(rel, "hooks/") {
+		var homes []string
+		for _, t := range cfg.Installed[rel] {
+			if strings.HasPrefix(t, "claude") {
+				homes = append(homes, targetHomes(cfg, t)...)
+			}
+		}
+		unregisterHook(rel, homes)
+	}
+	if err := forgetInstalled(cfg, rel); err != nil {
+		return failf("%v", err)
 	}
 	// To the Trash, not deleted: a file the item's own .gitignore hides has
 	// no copy in the vault's history.

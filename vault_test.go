@@ -194,3 +194,29 @@ func TestVaultSweepIgnoredFiles(t *testing.T) {
 		t.Fatalf("vault tree = %q", files)
 	}
 }
+
+// vaultDoctor is what `kennel doctor` prints about the vault, with no network:
+// home and ahead/behind, conflict copies and links to removed items.
+func vaultDoctor(t *testing.T) string {
+	t.Helper()
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := quiet(t, func() int {
+		capture(t, &os.Stderr, func() int { return cmdDoctor(cfg, nil) })
+		return 0
+	})
+	return out
+}
+
+// vaultStateNow is the vault's state as of the last sync.
+func vaultStateNow(t *testing.T) vaultState {
+	t.Helper()
+	cfg, _ := loadConfig()
+	v, err := openVault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.state(cfg)
+}

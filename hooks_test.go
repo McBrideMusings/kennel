@@ -184,7 +184,7 @@ func TestHooksApplyPiWritesExtension(t *testing.T) {
 	h, cfg := hookSandbox(t, "[hooks]\npi = true\n"+noContexts)
 	quiet(t, func() int { return cmdSetup(cfg, []string{"apply"}) })
 	b, err := os.ReadFile(filepath.Join(h, ".pi", "agent", "extensions", "kennel-hooks.ts"))
-	if err != nil || !strings.Contains(string(b), `["hook", "list", "pi"]`) {
+	if err != nil || !strings.Contains(string(b), `"hook", "list", "pi", "--claude-home", CLAUDE_HOME`) {
 		t.Fatalf("extension missing or wrong: %v", err)
 	}
 	out, _ := quiet(t, func() int { return cmdHook([]string{"list", "pi"}) })
@@ -211,18 +211,21 @@ func TestHooksApplyPiUsesPiBase(t *testing.T) {
 	}
 }
 
-// A profile whose home cannot see the generated file runs none of the
-// shared hooks, so plan and apply must name it and fail.
-func TestHooksReportUnsharedProfileHome(t *testing.T) {
-	_, cfg := hookSandbox(t, "[hooks]\ncodex = true\npi = true\n[tools.pi]\nbase = \"~/pibase\"\nshared = []\n[profiles.work]\npi = \"~/.pi-work\"\ncodex = \"~/.codex-work\"\n")
-	got := unsharedHookHomes(cfg)
-	if len(got) != 2 || !strings.Contains(got[0], `add "hooks.json" to [tools.codex] shared`) || !strings.Contains(got[1], `add "extensions" to [tools.pi] shared`) {
-		t.Fatalf("unsharedHookHomes = %q", got)
+// A profile home that holds its own hooks.json and pi extension gets its own
+// generated files, built from the Claude home its handlers come from.
+func TestHooksApplyWritesProfileOwnFiles(t *testing.T) {
+	h, cfg := hookSandbox(t, "[hooks]\ncodex = true\npi = true\n[tools.pi]\nbase = \"~/pibase\"\nshared = []\n[profiles.work]\npi = \"~/.pi-work\"\ncodex = \"~/.codex-work\"\n")
+	if _, code := quiet(t, func() int { return cmdSetup(cfg, []string{"apply"}) }); code != 0 {
+		t.Fatalf("apply exit = %d, want 0", code)
 	}
-	for _, sub := range []string{"plan", "apply"} {
-		if _, code := quiet(t, func() int { return cmdSetup(cfg, []string{sub}) }); code != 1 {
-			t.Errorf("hooks %s exit = %d, want 1", sub, code)
+	for _, p := range []string{".codex-work/hooks.json", ".pi-work/extensions/kennel-hooks.ts", ".codex/hooks.json", "pibase/extensions/kennel-hooks.ts"} {
+		if _, err := os.Stat(filepath.Join(h, p)); err != nil {
+			t.Errorf("not written: %v", err)
 		}
+	}
+	ext, _ := os.ReadFile(filepath.Join(h, ".pi-work/extensions/kennel-hooks.ts"))
+	if !strings.Contains(string(ext), filepath.Join(h, ".claude")) || !strings.Contains(string(ext), "--claude-home") {
+		t.Errorf("the profile's pi extension does not name the Claude home its handlers come from")
 	}
 }
 

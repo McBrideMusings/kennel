@@ -64,8 +64,10 @@ func TestVaultLs(t *testing.T) {
 // the copy; it refuses a folder that is not a link and a link elsewhere.
 func TestVaultUnlink(t *testing.T) {
 	h, item := vaultWithSkill(t)
-	link := filepath.Join(h, ".claude", "skills", "recomp")
-	if out, code := vaultRun(t, "install", "recomp", "claude"); code != 0 {
+	proj := filepath.Join(h, "proj")
+	os.MkdirAll(proj, 0o755)
+	link := filepath.Join(proj, ".claude", "skills", "recomp")
+	if out, code := vaultRun(t, "install", "recomp", "claude", "--project", proj); code != 0 {
 		t.Fatalf("install exited %d: %s", code, out)
 	}
 	// A config kennel cannot write leaves the link as it was.
@@ -94,16 +96,17 @@ func TestVaultUnlink(t *testing.T) {
 	}
 	sha := strings.Fields(vaultLogLines(t, "recomp")[0])[0]
 	b, _ := os.ReadFile(filepath.Join(h, ".cfg", "config.toml"))
-	if !strings.Contains(string(b), "\"~/.claude/skills/recomp\" = \"vault:skills/recomp@"+sha) {
+	if !strings.Contains(string(b), "\"~/proj/.claude/skills/recomp\" = \"vault:skills/recomp@"+sha) {
 		t.Fatalf("config after unlink =\n%s", b)
 	}
-	if exists(filepath.Join(h, ".claude", "skills", ".recomp.kennel-new")) {
+	if exists(filepath.Join(proj, ".claude", "skills", ".recomp.kennel-new")) {
 		t.Fatal("unlink left its temp folder")
 	}
 	if _, code := vaultRun(t, "unlink", link); code != 1 {
 		t.Fatal("unlink of a folder that is not a link did not exit 1")
 	}
 	other := filepath.Join(h, ".claude", "skills", "other")
+	os.MkdirAll(filepath.Dir(other), 0o755)
 	os.Symlink(filepath.Join(h, "src"), other)
 	if _, code := vaultRun(t, "unlink", other); code != 1 {
 		t.Fatal("unlink of a link outside the vault did not exit 1")

@@ -219,20 +219,17 @@ func TestRexPlacement(t *testing.T) {
 	}
 }
 
-// A profile home that misses only the context hook is a warning: a config
-// without [hooks] keeps `setup apply` at exit 0.
-func TestContextOnlyUnsharedHomeWarns(t *testing.T) {
-	_, _ = hookSandbox(t, "[profiles.work]\ncodex = \"~/.codex-work\"\n")
+// A profile home that owns its hooks.json gets the context hook written
+// into it, and apply exits 0 without [hooks].
+func TestContextProfileOwnHomeGetsContextHook(t *testing.T) {
+	h, _ := hookSandbox(t, "[profiles.work]\ncodex = \"~/.codex-work\"\n")
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var code int
-	errOut, _ := capture(t, &os.Stderr, func() int {
-		_, code = quiet(t, func() int { return cmdSetup(cfg, []string{"apply"}) })
-		return 0
-	})
-	if code != 0 || !strings.Contains(errOut, "warning: [profiles.work] codex home") {
-		t.Fatalf("code %d stderr %q", code, errOut)
+	_, code := quiet(t, func() int { return cmdSetup(cfg, []string{"apply"}) })
+	b, rerr := os.ReadFile(filepath.Join(h, ".codex-work", "hooks.json"))
+	if code != 0 || rerr != nil || !strings.Contains(string(b), "hook context") {
+		t.Fatalf("code %d, hooks.json %q, err %v", code, b, rerr)
 	}
 }

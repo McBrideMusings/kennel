@@ -39,8 +39,8 @@ var appFiles embed.FS
 var appCommands = [][]string{
 	{"harness", "show"},
 	{"harness", "recent"},
-	{"file", "log"},
-	{"file", "show"},
+	{"vault", "file", "log"},
+	{"vault", "file", "show"},
 	{"vault", "ls"},
 	{"vault", "add"},
 	{"vault", "install"},
@@ -271,8 +271,9 @@ func kennelTool(ctx context.Context, req *mcp.CallToolRequest, seen *shown) (*mc
 	if !allowed {
 		return toolError(fmt.Sprintf("kennel %s is not a command the app runs", strings.Join(in.Args, " "))), nil
 	}
-	if in.Args[0] == "file" {
-		pos := slices.DeleteFunc(slices.Clone(in.Args[2:]), func(a string) bool { return a == "--json" })
+	isFile := len(in.Args) >= 2 && in.Args[0] == "vault" && in.Args[1] == "file"
+	if isFile {
+		pos := slices.DeleteFunc(slices.Clone(in.Args[3:]), func(a string) bool { return a == "--json" })
 		if len(pos) != 1 {
 			return toolError(fileUsage), nil
 		}
@@ -283,7 +284,7 @@ func kennelTool(ctx context.Context, req *mcp.CallToolRequest, seen *shown) (*mc
 	if in.Args[0] == "harness" && !harnessArgsOK(in.Args[1:]) {
 		return toolError(fmt.Sprintf("kennel %s is not a command the app runs", strings.Join(in.Args, " "))), nil
 	}
-	if in.Args[0] == "vault" {
+	if in.Args[0] == "vault" && !isFile {
 		if msg := vaultGate(in.Args[1:], seen); msg != "" {
 			return toolError(msg), nil
 		}

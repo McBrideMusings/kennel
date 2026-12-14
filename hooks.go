@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -177,7 +176,10 @@ type claudeHookGroup struct {
 }
 
 // hooksDir is where Claude's hook scripts live.
-func hooksDir(cfg *Config) string { return filepath.Join(toolBase(cfg, "claude"), "hooks") }
+func hooksDir(cfg *Config) string { return hooksDirIn(toolBase(cfg, "claude")) }
+
+// hooksDirIn is the hooks folder of one Claude home.
+func hooksDirIn(home string) string { return filepath.Join(home, "hooks") }
 
 // hooksDirForms lists every spelling of the hooks directory a command can
 // carry: the absolute path, ~/…, $HOME/… and ${HOME}/….
@@ -248,30 +250,31 @@ func readTag(path string) (string, error) {
 }
 
 // claudeSettingsPath is Claude's settings.json in its base home.
-func claudeSettingsPath(cfg *Config) string {
-	return filepath.Join(toolBase(cfg, "claude"), "settings.json")
-}
+func claudeSettingsPath(cfg *Config) string { return claudeSettingsIn(toolBase(cfg, "claude")) }
 
-// readClaudeHooks lists every handler Claude runs from its base home:
+// claudeSettingsIn is the settings.json of one Claude home.
+func claudeSettingsIn(home string) string { return filepath.Join(home, "settings.json") }
+
+// readClaudeHooks lists every handler Claude runs from one home:
 // settings.json's, in file order within each event, then each plugin's in
 // its skills folder. A missing settings.json holds no handlers.
-func readClaudeHooks(cfg *Config) ([]hookHandler, error) {
+func readClaudeHooks(cfg *Config, home string) ([]hookHandler, error) {
 	var out []hookHandler
-	data, err := os.ReadFile(claudeSettingsPath(cfg))
+	data, err := os.ReadFile(claudeSettingsIn(home))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	if err == nil {
-		if out, err = parseClaudeHooks(cfg, data); err != nil {
+		if out, err = parseClaudeHooks(cfg, home, data); err != nil {
 			return nil, err
 		}
 	}
-	return append(out, pluginHooks(claudeSkillsDir(cfg))...), nil
+	return append(out, pluginHooks(filepath.Join(home, "skills"))...), nil
 }
 
 // parseClaudeHooks is readClaudeHooks over settings.json's bytes.
-func parseClaudeHooks(cfg *Config, data []byte) ([]hookHandler, error) {
-	path := claudeSettingsPath(cfg)
+func parseClaudeHooks(cfg *Config, home string, data []byte) ([]hookHandler, error) {
+	path := claudeSettingsIn(home)
 	var s claudeSettings
 	if err := json.Unmarshal(data, &s); err != nil {
 		return nil, fmt.Errorf("%s: %v", tilde(path), err)
@@ -282,7 +285,7 @@ func parseClaudeHooks(cfg *Config, data []byte) ([]hookHandler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %v", tilde(path), err)
 	}
-	dir := hooksDir(cfg)
+	dir := hooksDirIn(home)
 	tags := map[string][2]string{}
 	var out []hookHandler
 	for _, ev := range events {
@@ -411,7 +414,10 @@ func (h hookHandler) timeout() int {
 
 // ---- Codex ----
 
-func codexHooksPath(cfg *Config) string { return filepath.Join(cfg.Tools["codex"].Base, "hooks.json") }
+func codexHooksPath(cfg *Config) string { return codexHooksIn(cfg.Tools["codex"].Base) }
+
+// codexHooksIn is the hooks.json of one Codex home.
+func codexHooksIn(home string) string { return filepath.Join(home, "hooks.json") }
 
 type codexHandler struct {
 	Type    string `json:"type"`
@@ -522,14 +528,17 @@ func codexHooksJSON(current []byte, handlers []hookHandler, dir, exe string) ([]
 // through `shared`. Without the block it goes where pi itself looks.
 func piExtensionPath(cfg *Config) string {
 	if t, ok := cfg.Tools["pi"]; ok {
-		return filepath.Join(t.Base, "extensions", "kennel-hooks.ts")
+		return piExtensionIn(t.Base)
 	}
 	dir := os.Getenv("PI_CODING_AGENT_DIR")
 	if dir == "" {
 		dir = filepath.Join(home(), ".pi", "agent")
 	}
-	return filepath.Join(dir, "extensions", "kennel-hooks.ts")
+	return piExtensionIn(dir)
 }
+
+// piExtensionIn is the kennel extension of one pi home.
+func piExtensionIn(home string) string { return filepath.Join(home, "extensions", "kennel-hooks.ts") }
 
 // piExtension is the one pi extension. It asks kennel for the shared
 // handlers when it loads and runs each through `kennel hook pi`, so a change
@@ -539,8 +548,9 @@ func piExtensionPath(cfg *Config) string {
 // guards is the [hooks] pi opt-in: with it, a handler list that fails to
 // load blocks every tool call, since no edit guard could run; without it the
 // list holds only the context hook, and a failure only notifies.
-func piExtension(exe string, guards bool) []byte {
+func piExtension(exe string, guards bool, claudeHome string) []byte {
 	s := strings.ReplaceAll(piExtensionSource, "@KENNEL@", jsString(exe))
+	s = strings.ReplaceAll(s, "@CLAUDE_HOME@", jsString(claudeHome))
 	return []byte(strings.ReplaceAll(s, "@GUARDS@", fmt.Sprint(guards)))
 }
 
@@ -558,6 +568,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawn, spawnSync } from "node:child_process";
 
 const KENNEL = @KENNEL@;
+const CLAUDE_HOME = @CLAUDE_HOME@;
 const GUARDS = @GUARDS@;
 const CLAUDE_NAME: Record<string, string> = { bash: "Bash", edit: "Edit", write: "Write", read: "Read" };
 
@@ -594,7 +605,7 @@ export default function (pi: ExtensionAPI) {
 	let handlers: Handler[] = [];
 	let loadError = "";
 	let context = "";
-	const listed = spawnSync(KENNEL, ["hook", "list", "pi"], { encoding: "utf8" });
+	const listed = spawnSync(KENNEL, ["hook", "list", "pi", "--claude-home", CLAUDE_HOME], { encoding: "utf8" });
 	try {
 		if (listed.status !== 0) throw new Error((listed.stderr || String(listed.error)).trim());
 		handlers = JSON.parse(listed.stdout);
@@ -697,62 +708,6 @@ func selfPath() (string, error) {
 		exe = real
 	}
 	return exe, nil
-}
-
-// unsharedHookHomes names each profile home that never sees a generated hook
-// file: the file goes in the tool's base, and a profile home reaches it only
-// through the base entry that holds it (hooks.json, extensions) being in
-// the shared list that home uses: its profile's own, else the tool's.
-func unsharedHookHomes(cfg *Config) []string {
-	var out []string
-	for _, u := range unsharedHookTools(cfg) {
-		out = append(out, u[1])
-	}
-	return out
-}
-
-// unsharedHookTools is unsharedHookHomes with each line's tool: {tool, line}.
-func unsharedHookTools(cfg *Config) [][2]string {
-	var out [][2]string
-	for _, w := range []struct {
-		tool, entry string
-		on          bool
-	}{{"codex", "hooks.json", cfg.writesHooks("codex")}, {"pi", "extensions", cfg.writesHooks("pi")}} {
-		t, ok := cfg.Tools[w.tool]
-		if !w.on || !ok {
-			continue
-		}
-		for _, prof := range cfg.profileNames() {
-			h := cfg.Profiles[prof][w.tool]
-			items, own := cfg.sharedItems(prof, w.tool)
-			if h == "" || slices.Contains(items, w.entry) {
-				continue
-			}
-			list := fmt.Sprintf("[tools.%s] shared", w.tool)
-			if own {
-				list = fmt.Sprintf("[profiles.%s] %s shared", prof, w.tool)
-			}
-			out = append(out, [2]string{w.tool, fmt.Sprintf("[profiles.%s] %s home %s never sees %s: add %q to %s", prof, w.tool, tilde(h), tilde(filepath.Join(t.Base, w.entry)), w.entry, list)})
-		}
-	}
-	return out
-}
-
-// reportUnshared prints each unshared home and returns the exit status: 1
-// when a home misses a file [hooks] opts into. A home that misses only the
-// context hook is a warning, so a config without [hooks] keeps exiting 0.
-func reportUnshared(cfg *Config) int {
-	code := 0
-	for _, u := range unsharedHookTools(cfg) {
-		m := u[1]
-		if cfg.optedIn(u[0]) {
-			fmt.Fprintf(os.Stderr, "kennel: %s\n", m)
-			code = 1
-		} else {
-			fmt.Fprintf(os.Stderr, "kennel: warning: %s, so sessions there get no context text\n", m)
-		}
-	}
-	return code
 }
 
 func trunc(s string, n int) string {

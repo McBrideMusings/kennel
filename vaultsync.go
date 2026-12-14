@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -348,40 +347,6 @@ func (v *vault) saveOurs(p string) (string, error) {
 		return "", err
 	}
 	return rel, os.WriteFile(dst, []byte(body), 0o644)
-}
-
-// vaultStatus prints how the vault stands against home as of the last fetch,
-// and each conflict copy. It never reaches the network.
-func vaultStatus(v *vault, args []string) int {
-	asJSON := len(args) == 1 && args[0] == "--json"
-	if len(args) > 1 || (len(args) == 1 && !asJSON) {
-		return failf("usage: kennel vault status [--json]")
-	}
-	if err := v.sweep(); err != nil {
-		return failf("%v", err)
-	}
-	cfg, _ := loadConfig()
-	st := v.state(cfg)
-	if asJSON {
-		b, _ := json.MarshalIndent(st, "", "  ")
-		fmt.Println(string(b))
-		return 0
-	}
-	switch {
-	case v.remote == "":
-		fmt.Println("no [vault] home: this vault never syncs")
-	case !st.Synced:
-		fmt.Printf("home %s: never synced, %d local commits\n", v.remote, st.Ahead)
-	default:
-		fmt.Printf("home %s: %d ahead, %d behind as of the last sync\n", v.remote, st.Ahead, st.Behind)
-	}
-	for _, c := range st.Conflicts {
-		fmt.Println("conflict copy " + c)
-	}
-	for _, l := range st.Dangling {
-		fmt.Println("dangling " + danglingText(l))
-	}
-	return 0
 }
 
 func syncLockPath() string    { return filepath.Join(dataDir(), "vault-sync.lock") }

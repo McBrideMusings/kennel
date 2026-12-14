@@ -123,7 +123,7 @@ func cmdCompat(args []string) int {
 	case len(args) == 1 && args[0] == "--json":
 		return printJSON(compat)
 	case len(args) != 0:
-		return failf("usage: kennel compat [--json]")
+		return failf("usage: kennel harness compat [--json]")
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "ELEMENT\tCLAUDE\tCODEX\tPI")

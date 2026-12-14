@@ -24,8 +24,8 @@ and hook scripts that syncs between machines. `kennel help` prints every command
   `kennel vault show <item>@<rev>` read an item's history.
 - A skill holding `.claude-plugin/plugin.json` is also a Claude plugin (`<name>@skills-dir`),
   its hooks in `hooks/hooks.json`; it syncs as a skill, and `kennel hook list` shows its hooks.
-- `kennel vault install <item> <claude|codex|pi> [--project <dir>]` links a skill, or a hook
-  into Claude's hooks folder; an original with the vault's bytes goes to the Trash, a
+- `kennel vault install <item> <claude|codex|pi> [--profile <name>]... | --tool | --project <dir>] [--event <Event> [--matcher <pattern>]]` links a skill, or a hook
+  into the personal profile's home by default, other profiles with `--profile`, every profile with `--tool` (recorded in `[installed]`; `doctor --fix` fills a profile added later), and with `--event` registers a hook in `settings.json`. It links a skill, or a hook into Claude's hooks folder; an original with the vault's bytes goes to the Trash, a
   different one is refused. `kennel vault add <path>` moves a skill folder or snippet into the vault, and
   `--kind statusline|hook` a status line or hook script, and links
   it back. `kennel vault rm <item>` removes an item no link points at.
@@ -38,7 +38,7 @@ and hook scripts that syncs between machines. `kennel help` prints every command
   `~/.local/share/kennel/venvs/<skill>/bin/python`; kennel builds that venv with uv on every
   machine that links the skill. `kennel vault venv <skill>` prints its folder and whether it
   is `current`; `kennel vault venv --build` builds the ones that are not.
-- `kennel compat` says what kennel does with each kind of item in Claude, Codex and pi
+- `kennel harness compat` says what kennel does with each kind of item in Claude, Codex and pi
   (`links`, `generates`, `reads only`, `unsupported`) and why. Run it before assuming a
   harness supports something; a command it does not allow exits 1 with that reason.
 
@@ -68,10 +68,14 @@ and hook scripts that syncs between machines. `kennel help` prints every command
 
 ## Routes and profiles
 
-- `kennel use <profile> [<path>] [tool...]` routes a path, or the current folder's repo, for a
-  day, or `--until <when>` (`3h`, `2026-12-24`, `wed`) or `--permanent`. The path `/` routes
-  every folder with no route of its own. `kennel which [dir]`
-  prints the profile and homes a folder gets. The shell hook applies it on every `cd`.
+- `kennel route <profile> [<path>] [tool...] [<end>]` routes a path, or the current folder's
+  repo, until the end (`3h`, `2026-12-24`, `wed`) or for good when none is given. A directory
+  holds one assignment per tool, so a new one replaces the old. The path `/` routes every folder
+  with no route of its own. `kennel route --clear [<path>]` removes the assignment on that one
+  directory. `kennel route` prints the profile and homes this folder gets and the rows that give
+  them; `kennel route --all` lists every assignment. `kennel profile` lists the profiles and the
+  folder each uses for each tool; `kennel status` is one screen of route, vault sync and doctor's
+  problem count. The shell hook applies a route on every `cd`.
 - `kennel harness show <skills|guidance|permissions|hooks|mcp> [--scope global|<dir>]
   [--harness claude|codex|pi]` prints what one harness gets in a scope.
 

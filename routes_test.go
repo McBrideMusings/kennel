@@ -125,7 +125,7 @@ func TestFishQuote(t *testing.T) {
 func TestInitHintNamesLoginShell(t *testing.T) {
 	for shell, want := range map[string]string{
 		"/opt/homebrew/bin/bash": "~/.bashrc",
-		"/usr/local/bin/fish":    "kennel init fish | source",
+		"/usr/local/bin/fish":    "kennel shell fish | source",
 		"/bin/zsh":               "~/.zshrc",
 		"":                       "~/.zshrc",
 	} {

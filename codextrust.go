@@ -232,8 +232,25 @@ func tomlBasicString(s string) string {
 // codexKennelEntry reports whether a hooks.json command is one kennel
 // generates: kennel's own subcommands, its wrapper, or a script in Claude's
 // hooks folder. codexHooksJSON replaces every such entry on each write.
-func codexKennelEntry(command, dir string) bool {
-	return namesHooksDir(command, dir) || kennelOwn(command) || kennelWrapped(command)
+func codexKennelEntry(command string, dirs ...string) bool {
+	for _, dir := range dirs {
+		if namesHooksDir(command, dir) {
+			return true
+		}
+	}
+	return kennelOwn(command) || kennelWrapped(command)
+}
+
+// claudeHooksDirs are the hooks folders of the base Claude home and of every
+// profile's, since each profile home may hold its own scripts.
+func claudeHooksDirs(cfg *Config) []string {
+	dirs := []string{hooksDir(cfg)}
+	for _, prof := range cfg.profileNames() {
+		if h := cfg.Profiles[prof]["claude"]; h != "" {
+			dirs = append(dirs, hooksDirIn(h))
+		}
+	}
+	return dirs
 }
 
 // codexTrustEdits returns the edits that leave one home's hooks.state
@@ -280,7 +297,7 @@ func codexTrustEdits(before, after []codexHook, state map[string]string, ours fu
 }
 
 // codexTrustHomes are the Codex homes whose hooks.json is the one kennel
-// writes: the tool's base and each profile home that shares hooks.json.
+// reads: the tool's base and each profile home, whether it links or owns hooks.json.
 func codexTrustHomes(cfg *Config) []string {
 	t, ok := cfg.Tools["codex"]
 	if !ok || !cfg.writesHooks("codex") {
@@ -289,7 +306,7 @@ func codexTrustHomes(cfg *Config) []string {
 	homes := []string{t.Base}
 	for _, prof := range cfg.profileNames() {
 		h := cfg.Profiles[prof]["codex"]
-		if items, _ := cfg.sharedItems(prof, "codex"); h != "" && slices.Contains(items, "hooks.json") {
+		if h != "" {
 			homes = append(homes, h)
 		}
 	}
@@ -310,7 +327,7 @@ func codexMissing(err error) bool { return errors.Is(err, exec.ErrNotFound) }
 // codexTrust carries each home's entries from before a hooks.json write to
 // the trust step after it.
 type codexTrust struct {
-	dir   string
+	dirs  []string
 	homes []*codexServer
 	prior map[*codexServer][]codexHook
 	err   error
@@ -319,7 +336,7 @@ type codexTrust struct {
 // openCodexTrust starts one app-server per home and reads each home's
 // entries before the write.
 func openCodexTrust(cfg *Config) *codexTrust {
-	t := &codexTrust{dir: hooksDir(cfg), prior: map[*codexServer][]codexHook{}}
+	t := &codexTrust{dirs: claudeHooksDirs(cfg), prior: map[*codexServer][]codexHook{}}
 	for _, home := range codexTrustHomes(cfg) {
 		s, err := startCodex(home)
 		if err == nil {
@@ -345,7 +362,7 @@ func (t *codexTrust) apply() int {
 		fmt.Fprintf(os.Stderr, "kennel: codex hook trust: %v\n", t.err)
 		return 1
 	}
-	ours := func(c string) bool { return codexKennelEntry(c, t.dir) }
+	ours := func(c string) bool { return codexKennelEntry(c, t.dirs...) }
 	problems := 0
 	for _, s := range t.homes {
 		if err := s.trust(t.prior[s], ours); err != nil {
@@ -428,7 +445,7 @@ func (s *codexServer) kennelTrust(ours func(string) bool) (n int, bad []string, 
 // only a home Codex has already run in: app-server creates its state files
 // in a fresh home, and doctor writes nothing.
 func doctorCodexTrust(cfg *Config, r *doctorReport) {
-	ours := func(c string) bool { return codexKennelEntry(c, hooksDir(cfg)) }
+	ours := func(c string) bool { return codexKennelEntry(c, claudeHooksDirs(cfg)...) }
 	for _, home := range codexTrustHomes(cfg) {
 		if _, err := os.Stat(filepath.Join(home, "installation_id")); err != nil {
 			r.info("Codex has not run in %s yet, so its hook trust goes unchecked", tilde(home))

@@ -52,7 +52,7 @@ func pluginHandlers(hs []hookHandler) []hookHandler {
 // pi) is right; plugin.json's hooks merge with hooks/hooks.json's.
 func TestPluginHooksRead(t *testing.T) {
 	_, cfg, root := pluginSandbox(t, "")
-	hs, err := readClaudeHooks(cfg)
+	hs, err := readClaudeHooks(cfg, toolBase(cfg, "claude"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestPluginHooksRead(t *testing.T) {
 func TestPluginHooksWithoutSettings(t *testing.T) {
 	h, cfg, _ := pluginSandbox(t, "")
 	os.Remove(filepath.Join(h, ".claude", "settings.json"))
-	hs, err := readClaudeHooks(cfg)
+	hs, err := readClaudeHooks(cfg, toolBase(cfg, "claude"))
 	if err != nil || len(pluginHandlers(hs)) != 3 || len(hs) != 3 {
 		t.Fatalf("handlers %+v, err %v", hs, err)
 	}
@@ -86,7 +86,7 @@ func TestPluginHooksWithoutSettings(t *testing.T) {
 func TestPluginHooksSkipDisabled(t *testing.T) {
 	h, cfg, _ := pluginSandbox(t, "")
 	os.WriteFile(filepath.Join(h, ".claude", "settings.json"), []byte(`{"enabledPlugins": {"relay@skills-dir": false}}`), 0o644)
-	hs, err := readClaudeHooks(cfg)
+	hs, err := readClaudeHooks(cfg, toolBase(cfg, "claude"))
 	if err != nil || len(pluginHandlers(hs)) != 0 {
 		t.Fatalf("handlers %+v, err %v", hs, err)
 	}
@@ -98,7 +98,7 @@ func TestPluginHooksBadManifest(t *testing.T) {
 	bad := filepath.Join(h, ".claude", "skills", "broken", ".claude-plugin")
 	os.MkdirAll(bad, 0o755)
 	os.WriteFile(filepath.Join(bad, "plugin.json"), []byte("{"), 0o644)
-	hs, _ := readClaudeHooks(cfg)
+	hs, _ := readClaudeHooks(cfg, toolBase(cfg, "claude"))
 	ps := pluginHandlers(hs)
 	if len(ps) != 4 || ps[0].Plugin != "broken" || ps[0].Problem == "" {
 		t.Fatalf("handlers %+v", ps)
@@ -245,7 +245,7 @@ esac
 
 func pluginChecks(t *testing.T, cfg *Config) []doctorCheck {
 	t.Helper()
-	r := doctorChecks(cfg)
+	r := doctorChecks(cfg, true)
 	for _, s := range r.Sections {
 		if s.Name == "Plugins" {
 			return s.Checks

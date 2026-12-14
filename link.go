@@ -285,20 +285,10 @@ func createLinks(checks []linkCheck, kind string) (bad int, err error) {
 	return bad, nil
 }
 
-// cmdLink creates each profile home and the symlinks its shared items need.
-// It never moves or deletes anything: a blocked or wrong item, or a link to
-// an item the profile no longer shares, is reported and left for the user,
-// and the exit status says so.
-func cmdLink(cfg *Config, only string) int {
-	if only != "" {
-		if _, ok := cfg.Profiles[only]; !ok {
-			return failf("no [profiles.%s] in %s", only, cfg.Path)
-		}
-	}
-	return linkProfiles(cfg, only)
-}
-
-// linkProfiles is link's work, which doctor --fix runs for every profile.
+// linkProfiles creates each profile home and the symlinks its shared items
+// need, which doctor --fix runs for every profile. It never moves or deletes
+// anything: a blocked or wrong item, or a link to an item the profile no longer
+// shares, is reported and left for the user, and the exit status says so.
 func linkProfiles(cfg *Config, only string) int {
 	for _, prof := range cfg.profileNames() {
 		if only != "" && prof != only {

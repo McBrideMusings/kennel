@@ -73,21 +73,21 @@ func TestUnknownCommandSuggests(t *testing.T) {
 	}
 }
 
-// The older names keep working for scripts and files written before, and
-// point at the new form on stderr.
-func TestOldNamesStillRun(t *testing.T) {
-	h, _, err := profileSandbox(t, "[profiles.work]\ncodex = \"~/.codex-work\"\n")
-	if err != nil {
+// Every command a word replaced is an unknown command now, so a script that
+// still names one fails loudly instead of doing something else.
+func TestRemovedCommandsAreUnknown(t *testing.T) {
+	if _, _, err := profileSandbox(t, "[profiles.work]\ncodex = \"~/.codex-work\"\n"); err != nil {
 		t.Fatal(err)
 	}
-	errOut, _ := capture(t, &os.Stderr, func() int {
-		quiet(t, func() int { return run([]string{"link"}) })
-		return 0
-	})
-	if _, err := os.Readlink(filepath.Join(h, ".codex-work", "a")); err != nil || !strings.Contains(errOut, "kennel doctor --fix") {
-		t.Fatalf("link: %v, stderr %q", err, errOut)
-	}
-	if out, code := quiet(t, func() int { return run([]string{"setup", "list", "codex"}) }); code != 0 || !strings.HasPrefix(strings.TrimSpace(out), "[") {
-		t.Fatalf("setup list: %d %q", code, out)
+	for _, word := range []string{"use", "which", "homes", "link", "setup", "init", "file", "compat"} {
+		errOut, _ := capture(t, &os.Stderr, func() int {
+			if code := run([]string{word}); code != 2 {
+				t.Errorf("kennel %s exit %d, want 2", word, code)
+			}
+			return 0
+		})
+		if !strings.Contains(errOut, "unknown command") && !strings.Contains(errOut, "kennel route") {
+			t.Errorf("kennel %s: stderr %q", word, errOut)
+		}
 	}
 }

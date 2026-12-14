@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -110,16 +109,12 @@ func TestVaultSyncPropagatesAndSurvivesOffline(t *testing.T) {
 		t.Fatalf("explicit sync with home unreachable exited %d, want 1", code)
 	}
 	w.write("a", "skills/x/SKILL.md", "one\ntwo\nthree\n", 0o644)
-	if out, code := vaultRun(t, "status"); code != 0 || !strings.Contains(out, "2 ahead, 0 behind") {
-		t.Fatalf("status text offline = %d %q, want 2 ahead", code, out)
+	vaultRun(t, "ls") // any vault command first commits the edit
+	if out := vaultDoctor(t); !strings.Contains(out, "2 ahead, 0 behind") {
+		t.Fatalf("doctor offline = %q, want 2 ahead", out)
 	}
-	out, code := vaultRun(t, "status", "--json")
-	var st struct {
-		Synced bool `json:"synced"`
-		Ahead  int  `json:"ahead"`
-	}
-	if code != 0 || json.Unmarshal([]byte(out), &st) != nil || !st.Synced || st.Ahead != 2 {
-		t.Fatalf("status offline = %d %s, want synced with 2 ahead", code, out)
+	if st := vaultStateNow(t); !st.Synced || st.Ahead != 2 {
+		t.Fatalf("state offline = %+v, want synced with 2 ahead", st)
 	}
 
 	w.setHome(w.bare)
@@ -129,8 +124,8 @@ func TestVaultSyncPropagatesAndSurvivesOffline(t *testing.T) {
 		t.Fatalf("b reads %q after home came back", got)
 	}
 	w.on("a")
-	if out, _ := vaultRun(t, "status", "--json"); !strings.Contains(out, `"ahead": 0`) {
-		t.Fatalf("status after a push = %s, want 0 ahead", out)
+	if st := vaultStateNow(t); st.Ahead != 0 {
+		t.Fatalf("state after a push = %+v, want 0 ahead", st)
 	}
 }
 
@@ -201,8 +196,8 @@ func TestVaultSyncConflictKeepsBoth(t *testing.T) {
 		t.Fatal("a and b did not converge")
 	}
 	w.on("b")
-	if out, _ := vaultRun(t, "status"); !strings.Contains(out, "conflict copy "+copyRel+".1") {
-		t.Fatalf("status does not list the copies:\n%s", out)
+	if out := vaultDoctor(t); !strings.Contains(out, "conflict copy ") || !strings.Contains(out, copyRel+".1") {
+		t.Fatalf("doctor does not list the copies:\n%s", out)
 	}
 }
 
@@ -318,12 +313,13 @@ func TestVaultStatusText(t *testing.T) {
 	w := newSyncWorld(t)
 	os.WriteFile(filepath.Join(w.h, ".cfg", "config.toml"), nil, 0o644)
 	w.on("a")
-	if out, _ := vaultRun(t, "status"); !strings.Contains(out, "no [vault] home: this vault never syncs") {
-		t.Fatalf("status with no home = %q", out)
+	vaultRun(t, "ls") // opens the vault
+	if out := vaultDoctor(t); !strings.Contains(out, "no [vault] home: this vault never syncs") {
+		t.Fatalf("doctor with no home = %q", out)
 	}
 	w.setHome(filepath.Join(w.h, "missing.git"))
 	w.on("b")
-	if _, code := vaultRun(t, "status"); code == 0 {
+	if _, code := vaultRun(t, "ls"); code == 0 {
 		t.Fatal("a new vault was created while its home was unreachable")
 	}
 }

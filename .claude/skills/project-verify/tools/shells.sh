@@ -1,5 +1,5 @@
 #!/bin/bash
-# Drives `kennel init bash` and `kennel init fish` in real interactive shells
+# Drives `kennel shell bash` and `kennel shell fish` in real interactive shells
 # against a throwaway HOME: cd into a routed directory, then out of it, and
 # reads the variables each shell holds after each cd.
 #   KENNEL_FISH  the fish binary (default: fish on PATH). With none, every fish
@@ -25,8 +25,8 @@ claude = "~/.claude-work"
 [profiles.odd]
 claude = "~/it's a \\ home"
 EOF
-"$BIN" use work "$S/Work" --permanent >/dev/null
-"$BIN" use odd "$S/Work/it's here" --permanent >/dev/null
+"$BIN" route work "$S/Work" >/dev/null
+"$BIN" route odd "$S/Work/it's here" >/dev/null
 fails=0 skips=0
 expect() { # expect <name> <file> <wanted output>
   if [ "$(cat "$2")" = "$3" ]; then echo "PASS $1"; else
@@ -46,7 +46,7 @@ ibash() { # ibash <bash> <out> <script>: run script in an interactive bash
 set -u
 $3"
 }
-init="eval \"\$('$BIN' init bash)\""
+init="eval \"\$('$BIN' shell bash)\""
 bashes=${KENNEL_BASHES:-"/bin/bash $(command -v bash)"}
 arrays=0
 for b in $bashes; do
@@ -96,10 +96,10 @@ echo \"own cd: \${CLAUDE_CONFIG_DIR-unset}\""
 own cd: $S/.claude-work"
   ibash "$b" "$S/o" "$init
 cd \"$S\"
-kennel use work \"$S\" >/dev/null
+kennel route work \"$S\" >/dev/null
 echo \"after use: \${CLAUDE_CONFIG_DIR-unset}\""
   expect "bash $v kennel wrapper applies a new route at once" "$S/o" "after use: $S/.claude-work"
-  "$BIN" route rm "$S" >/dev/null
+  "$BIN" route --clear "$S" >/dev/null
 done
 if [ $arrays -eq 0 ]; then
   echo "SKIP bash PROMPT_COMMAND array cases (no bash 5.1+ in: $bashes)"
@@ -115,7 +115,7 @@ else
   v=$("$FISH" --version)
   out=$S/fish.out
   "$FISH" --no-config -c "
-'$BIN' init fish | source
+'$BIN' shell fish | source
 cd '$S/Work'
 echo \"in Work: \$CLAUDE_CONFIG_DIR\"
 cd \"$S/Work/it's here\"
@@ -126,9 +126,9 @@ set -q CLAUDE_CONFIG_DIR; and echo \"in HOME: \$CLAUDE_CONFIG_DIR\"; or echo 'in
   expect "fish hook sets and clears ($v)" "$out" "$WANT"
   out=$S/fish-wrap.out
   "$FISH" --no-config -c "
-'$BIN' init fish | source
+'$BIN' shell fish | source
 cd '$S'
-kennel use work '$S' >/dev/null
+kennel route work '$S' >/dev/null
 echo \"after use: \$CLAUDE_CONFIG_DIR\"
 " > "$out" 2>&1
   expect "fish kennel wrapper applies a new route at once ($v)" "$out" "after use: $S/.claude-work"

@@ -22,9 +22,9 @@ description: "kennel: prove a change works on the real CLI — routing, expiry, 
    generated pi extension with pi's own jiti and fires its handlers, and checks a hook's payload
    carries the session id pi's `sessionManager` gives. Every line `PASS`, exit 0.
 4. `KENNEL_FISH=<fish binary> bash .claude/skills/project-verify/tools/shells.sh` — sources
-   `kennel init bash` in `/bin/bash` (3.2) and Homebrew bash and `kennel init fish` in fish,
+   `kennel shell bash` in `/bin/bash` (3.2) and Homebrew bash and `kennel shell fish` in fish,
    cds into two routed directories (one home holding `'` and `\`) and out, and checks the
-   variable after each cd and after a `kennel use` through the wrapper. bash runs
+   variable after each cd and after a `kennel route` through the wrapper. bash runs
    interactive under `set -u` with PROMPT_COMMAND unset, a string and an array, plus
    `cd dir && cmd` in `bash -c`, a `builtin cd` only the prompt sees, `$?` kept across the
    hook and a failed cd, and an existing `cd` function left alone. Every line `PASS`, exit 0.
@@ -48,8 +48,8 @@ description: "kennel: prove a change works on the real CLI — routing, expiry, 
      exits 0 (1 means a script is unreadable or carries an unknown tag). `kennel doctor`'s
      Setup section shows each file kennel writes as current, and its Plugins section shows each
    plugin in a Claude skills folder (`relay`) loaded as `<name>@skills-dir` in every Claude home.
-   - `kennel which ~/Work/<any repo>` prints `profile work` and both work homes;
-     `kennel which ~/Projects` prints `(no route)`.
+   - `cd ~/Work/<any repo> && kennel route` prints `profile work` and both work homes;
+     `cd ~/Projects && kennel route` prints `(no route)`.
    - `zsh -i -c 'cd ~/Work; echo $CODEX_HOME'` prints `~/.codex-work` expanded.
    - `CODEX_HOME=~/.codex-work codex login status` reports the work login (or
      `Not logged in` before the first login), and plain `codex login status` the personal one.

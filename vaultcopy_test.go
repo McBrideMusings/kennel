@@ -78,11 +78,11 @@ func TestVaultInstallRm(t *testing.T) {
 	os.MkdirAll(filepath.Join(h, ".claude-work", "skills"), 0o755)
 	os.Symlink(item, filepath.Join(h, ".claude-work", "skills", "recomp"))
 
+	// The two global installs are in the install record, which rm clears
+	// itself, so only the other links hold it back.
 	links := []string{
 		filepath.Join(h, "src", "recomp"),
-		filepath.Join(h, ".claude", "skills", "recomp"),
 		filepath.Join(h, ".claude-work", "skills", "recomp"),
-		filepath.Join(h, ".codex", "skills", "recomp"),
 		filepath.Join(proj, ".claude", "skills", "recomp"),
 		filepath.Join(proj, ".pi", "skills", "recomp"),
 	}

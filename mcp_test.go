@@ -142,28 +142,28 @@ func TestMCPKennelToolRunsOnlyAppCommands(t *testing.T) {
 	cs := mcpSession(t)
 
 	guidance := filepath.Join(proj, "CLAUDE.md")
-	if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"file", "show", guidance}}); !r.IsError || !strings.Contains(toolText(r), "not a file the app has listed") {
+	if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"vault", "file", "show", guidance}}); !r.IsError || !strings.Contains(toolText(r), "not a file the app has listed") {
 		t.Fatalf("file show before any harness show = %v %q", r.IsError, toolText(r))
 	}
 	if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"harness", "show", "guidance", "--scope", proj, "--json"}}); r.IsError {
 		t.Fatalf("harness show guidance: %s", toolText(r))
 	}
-	r := callTool(t, cs, "kennel", map[string]any{"args": []string{"file", "show", guidance}})
+	r := callTool(t, cs, "kennel", map[string]any{"args": []string{"vault", "file", "show", guidance}})
 	if r.IsError || toolText(r) != "project guidance\n" {
 		t.Fatalf("file show of a listed file = %v %q", r.IsError, toolText(r))
 	}
-	r = callTool(t, cs, "kennel", map[string]any{"args": []string{"file", "log", guidance, "--json"}})
+	r = callTool(t, cs, "kennel", map[string]any{"args": []string{"vault", "file", "log", guidance, "--json"}})
 	if r.IsError || !strings.Contains(toolText(r), `"subject": "first"`) {
 		t.Fatalf("file log of a listed file = %v %q", r.IsError, toolText(r))
 	}
 	for _, f := range []string{filepath.Join(h, ".cfg", "routes"), filepath.Join(proj, ".gitignore")} {
-		if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"file", "show", f}}); !r.IsError || !strings.Contains(toolText(r), "not a file the app has listed") {
+		if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"vault", "file", "show", f}}); !r.IsError || !strings.Contains(toolText(r), "not a file the app has listed") {
 			t.Fatalf("file show %s = %v %q", f, r.IsError, toolText(r))
 		}
 	}
 	// a skill's files are listed by the harness tool itself
 	callTool(t, cs, "harness", map[string]any{"directory": proj})
-	if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"file", "show", filepath.Join(proj, ".claude", "skills", "chat-mod", "SKILL.md") + "@HEAD"}}); r.IsError || toolText(r) != "project skill\n" {
+	if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"vault", "file", "show", filepath.Join(proj, ".claude", "skills", "chat-mod", "SKILL.md") + "@HEAD"}}); r.IsError || toolText(r) != "project skill\n" {
 		t.Fatalf("file show of a listed skill file at HEAD = %v %q", r.IsError, toolText(r))
 	}
 	for _, args := range [][]string{
@@ -205,20 +205,30 @@ func TestMCPKennelToolReadsEntryFiles(t *testing.T) {
 	}
 	shown := map[string]bool{}
 	for _, p := range pages {
-		if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"file", "show", p.file}}); !shown[p.section] && !r.IsError {
+		if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"vault", "file", "show", p.file}}); !shown[p.section] && !r.IsError {
 			t.Fatalf("file show %s before harness show %s = %q", p.file, p.section, toolText(r))
 		}
 		if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"harness", "show", p.section, "--scope", proj, "--json"}}); r.IsError {
 			t.Fatalf("harness show %s: %s", p.section, toolText(r))
 		}
 		shown[p.section] = true
-		if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"file", "show", p.file}}); r.IsError || !strings.Contains(toolText(r), p.want) {
+		if r := callTool(t, cs, "kennel", map[string]any{"args": []string{"vault", "file", "show", p.file}}); r.IsError || !strings.Contains(toolText(r), p.want) {
 			t.Fatalf("file show %s after harness show %s = %v %q", p.file, p.section, r.IsError, toolText(r))
 		}
 	}
 }
 
 func TestHarnessRecent(t *testing.T) {
+	// recent drops folders under /tmp, where this sandbox would otherwise be
+	// made on Linux, so the sandbox goes under the cache folder.
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(cache, "kennel-test")
+	os.MkdirAll(base, 0o755)
+	t.Cleanup(func() { os.Remove(base) })
+	t.Setenv("TMPDIR", base)
 	h, proj := harnessSandbox(t)
 	t.Setenv("TMPDIR", filepath.Join(h, "tmp")) // the sandbox itself lives in the real temp folder
 	write := func(p, body string, age time.Duration) {
@@ -285,7 +295,7 @@ func TestMCPVaultActionsTakeOnlyListedPaths(t *testing.T) {
 		t.Fatalf("vault ls = %v %q", r.IsError, toolText(r))
 	}
 	vfile := filepath.Join(h, ".local", "share", "kennel", "vault", "skills", "admin", "SKILL.md")
-	if r := run("file", "show", vfile); r.IsError || toolText(r) != "global admin\n" {
+	if r := run("vault", "file", "show", vfile); r.IsError || toolText(r) != "global admin\n" {
 		t.Fatalf("file show of a vault ls file = %v %q", r.IsError, toolText(r))
 	}
 
@@ -345,13 +355,13 @@ func TestMCPStatusLineTakesOnlyListedItems(t *testing.T) {
 	if r := run("vault", "install", "statuslines/sl.sh", "claude"); !r.IsError || !strings.Contains(toolText(r), "not a vault item the app has listed") {
 		t.Fatalf("install before vault ls = %v %q", r.IsError, toolText(r))
 	}
-	if r := run("file", "show", vfile); !r.IsError {
+	if r := run("vault", "file", "show", vfile); !r.IsError {
 		t.Fatalf("file show before vault ls ran: %q", toolText(r))
 	}
 	if r := run("vault", "ls", "--json"); r.IsError || !strings.Contains(toolText(r), `"item": "statuslines/sl.sh"`) {
 		t.Fatalf("vault ls = %v %q", r.IsError, toolText(r))
 	}
-	if r := run("file", "show", vfile); r.IsError || toolText(r) != "#!/bin/bash\necho hi\n" {
+	if r := run("vault", "file", "show", vfile); r.IsError || toolText(r) != "#!/bin/bash\necho hi\n" {
 		t.Fatalf("file show of a listed status line = %v %q", r.IsError, toolText(r))
 	}
 	if r := run("vault", "install", "statuslines/sl.sh", "claude"); r.IsError {

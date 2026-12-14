@@ -15,7 +15,7 @@ machine, so every line is read locally (over `ssh <host>` for another Mac).
   profile home or symlink created, a share link created or removed. Each line starts with an
   RFC 3339 local time with its offset: `2026-11-12T00:02:00-05:00 route expired and dropped:
   ~/Projects/oot work 2026-11-11`. Reads (`env`, `which`, `doctor`) write nothing, so a wrong
-  home after a `cd` leaves no line; reproduce it with `kennel which <dir>` instead.
+  home after a `cd` leaves no line; reproduce it with `kennel route` from that directory instead.
 - **Fetch a window:** `grep '^2026-11-12' ~/.local/state/kennel/kennel.log` for a day, or
   `tail -50` of the file for "just now". State the window in UTC beside the user's local time.
 - **Retention:** kept forever; nothing rotates the file.

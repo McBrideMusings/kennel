@@ -649,7 +649,7 @@ async function selectFile(path) {
   const seq = ++fileSeq;
   S.file = path; S.rev = null; S.commits = [];
   renderTree(); renderHist();
-  const [text, commits] = await Promise.allSettled([kennel("file", "show", path), kennelJSON("file", "log", path)]);
+  const [text, commits] = await Promise.allSettled([kennel("vault", "file", "show", path), kennelJSON("vault", "file", "log", path)]);
   if (seq !== fileSeq) return;
   S.commits = commits.status === "fulfilled" ? commits.value : [];
   renderHist();
@@ -660,7 +660,7 @@ async function selectRev(i) {
   S.rev = i === 0 ? null : c.commit;
   renderHist();
   try {
-    const text = await kennel("file", "show", S.rev ? path + "@" + S.rev : path);
+    const text = await kennel("vault", "file", "show", S.rev ? path + "@" + S.rev : path);
     if (seq === fileSeq) renderDoc(path, text);
   } catch (e) { if (seq === fileSeq) showError(e.message); }
 }
