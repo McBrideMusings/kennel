@@ -588,31 +588,6 @@ func vaultHook(args []string) int {
 		file = filepath.Join(p.Cwd, file)
 	}
 	if _, err := vaultAt().relPath(file); err != nil {
-		// An edit to a built file goes back to its snippets and recipe now,
-		// so it syncs like an edit made in the vault. The file itself is
-		// left as the agent wrote it, so its next edit needs no re-read; the
-		// next build or sync rewrites it.
-		cfg, cerr := loadConfig()
-		if cerr != nil {
-			return 0
-		}
-		out, ok := cfg.buildOf(file)
-		if !ok {
-			return 0
-		}
-		v, err := openVault()
-		if err != nil {
-			return failf("%v", err)
-		}
-		if r := v.checkBuild(out, cfg.Builds[out]); r.State != "edited" {
-			if r.Problem != "" {
-				return failf("%s", buildLine(r))
-			}
-			return 0
-		}
-		if _, err := v.writeBack(out); err != nil {
-			return failf("%s: %v", tilde(out), err)
-		}
 		return 0
 	}
 	harness := os.Getenv("KENNEL_HARNESS")

@@ -399,18 +399,18 @@ builds in config.toml:
 "~/.claude/CLAUDE.md" = "recipes/agent.md"
 ```
 
-`kennel build` writes each one. The file starts with a header holding the recipe's hash and a
-hash of the rest, and each part sits under a `<!-- kennel: <source> sha256:<hash> -->` line;
-Claude Code strips block-level HTML comments before loading the file, so the markers cost no
-context. An edit to the built file goes back to its source: `kennel build` and the edit hook
-write each part whose text changed into its snippet or the recipe and commit it, and a part
-left alone never overwrites the vault, so a change another machine synced stays. A source
-changed both in the file and in the vault since the build stops that build with a message
-naming it, and nothing is written. A file at that path kennel did not build is moved to the
-Trash by `kennel build` only; a sync, a vault command and `doctor --fix` leave it and report
-it. A link at that path is refused. After every vault command and sync, kennel rebuilds each
-build whose recipe or snippets changed; `kennel doctor`'s Builds section shows each one's
-state. `vault rm` refuses a snippet any recipe includes and a recipe `[builds]` names.
+`kennel build` writes each one. The built file holds the recipe's text and the snippets and
+nothing else, so it reads as an authored file. Edit the snippet or the recipe in the vault, not
+the built file: kennel keeps the hash of each file it wrote in `~/.local/state/kennel/built.json`,
+and `kennel build` moves a file at that path that was edited by hand, or written by something
+else, to the Trash before it writes the build. A sync, a vault command and `doctor --fix` leave
+such a file and report it. A link at that path is refused. After every vault command and sync,
+kennel rebuilds each build whose recipe or snippets changed; `kennel doctor`'s Builds section
+shows each one's state. `vault rm` refuses a snippet any recipe includes and a recipe
+`[builds]` names.
+
+An entry can be a table, `"~/.claude/CLAUDE.md" = { recipe = "recipes/agent.md", marks = true }`.
+`marks = true` puts a `<!-- kennel: <source> -->` line above each part; it is off by default.
 
 The edit hook is `kennel hook vault`, which `kennel doctor --fix` wires into Claude, Codex
 (matching `apply_patch` too, one call per file) and pi. `kennel hook` sets `KENNEL_HARNESS`

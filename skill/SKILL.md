@@ -31,9 +31,8 @@ and hook scripts that syncs between machines. `kennel help` prints every command
   it back. `kennel vault rm <item>` removes an item no link points at.
 - A file named in config.toml's `[builds]`, such as `~/.claude/CLAUDE.md`, is written by
   `kennel build` from a vault recipe (`recipes/<name>.md`): its text lines as written, each
-  `@snippets/<name>.md` line replaced by that snippet. Edit the built file freely, keeping its
-  `<!-- kennel … -->` lines: the edit hook writes each changed part back to its snippet or
-  recipe, and every sync rebuilds the file. `kennel vault add <file> --kind recipe` files a recipe.
+  `@snippets/<name>.md` line replaced by that snippet. Edit the snippet or recipe, never the built
+  file: every sync rebuilds it, and a hand-edited built file goes to the Trash first. `kennel vault add <file> --kind recipe` files a recipe.
 - A skill that needs Python packages lists them in `requirements.txt` at its top and runs
   `~/.local/share/kennel/venvs/<skill>/bin/python`; kennel builds that venv with uv on every
   machine that links the skill. `kennel vault venv <skill>` prints its folder and whether it

@@ -22,24 +22,21 @@ import (
 //
 // A recipe line that is exactly @snippets/<name>.md becomes that snippet's
 // text; every other line, a Claude Code @path import included, is copied as
-// written. The built file marks each part with a block-level HTML comment
-// naming its source and the hash of the text it was built with; Claude Code
-// strips those comments before loading. The first line carries the recipe's
-// hash and a hash of the rest, so kennel tells an edited file from one it
-// wrote, and an edit can go back to the part's source without overwriting a
-// change another machine made to a part this one left alone.
+// written. The built file is the parts' text and nothing else, so it reads as
+// an authored file. kennel keeps the hash of each file it wrote in a state
+// file, which tells a file it wrote from one edited by hand or written by
+// something else: a build never overwrites those, it moves them to the Trash
+// first. An entry may be { recipe = "...", marks = true }, which puts a
+// <!-- kennel: <source> --> line above each part.
 
 const (
-	buildHeaderPrefix = "<!-- kennel build "
-	buildHeaderSuffix = " — edit freely; kennel build writes each part back to its source -->"
-	partPrefix        = "<!-- kennel: "
-	partSuffix        = " -->"
+	partPrefix = "<!-- kennel: "
+	partSuffix = " -->"
 )
 
 // buildPart is one stretch of a built file and the vault file it came from.
 type buildPart struct {
 	Source string // recipes/<name>.md or snippets/<name>.md
-	Hash   string // short hash of the text as built
 	Text   string // whole lines, each ending in \n
 }
 
@@ -84,19 +81,6 @@ func lines(text string) []string {
 // wholeLines is text as a build holds it: every line ending in \n.
 func wholeLines(text string) string { return strings.Join(lines(text), "") }
 
-// recipeForm is a recipe as a build reads it back from its parts: whole
-// lines, each include written as @snippets/<name>.md with no spaces around it.
-func recipeForm(text string) string {
-	var b strings.Builder
-	for _, l := range lines(text) {
-		if inc := includeOf(l); inc != "" {
-			l = "@" + inc + "\n"
-		}
-		b.WriteString(l)
-	}
-	return b.String()
-}
-
 // readVaultFile reads one file under the vault folder.
 func (v *vault) readVaultFile(rel string) (string, error) {
 	b, err := os.ReadFile(filepath.Join(v.dir, rel))
@@ -138,137 +122,32 @@ func (v *vault) buildParts(recipe string) ([]buildPart, string, error) {
 	return parts, text, nil
 }
 
-// renderBuild writes parts as a built file: the header, then each part under
-// its marker.
-func renderBuild(recipe, recipeText string, parts []buildPart) string {
+// renderBuild writes parts as a built file; with marks, each part sits under
+// a line naming its source.
+func renderBuild(parts []buildPart, marks bool) string {
 	var body strings.Builder
 	for _, p := range parts {
-		body.WriteString(partPrefix + p.Source + " sha256:" + shortHash(p.Text) + partSuffix + "\n")
+		if marks {
+			body.WriteString(partPrefix + p.Source + partSuffix + "\n")
+		}
 		body.WriteString(p.Text)
 	}
-	return buildHeader(recipe, shortHash(recipeForm(recipeText)), body.String()) + body.String()
-}
-
-func buildHeader(recipe, recipeHash, body string) string {
-	sum := sha256.Sum256([]byte(body))
-	return buildHeaderPrefix + recipe + " recipe:" + recipeHash + " sha256:" + hex.EncodeToString(sum[:]) + buildHeaderSuffix + "\n"
-}
-
-// parsedBuild is a built file read back.
-type parsedBuild struct {
-	Recipe     string
-	RecipeHash string // the recipe's hash when built
-	Parts      []buildPart
-	Edited     bool // the body no longer matches the header's hash
-}
-
-// parseBuild reads a built file. ok is false for a file kennel did not
-// build; err names a build whose header or markers were damaged.
-func parseBuild(text string) (b parsedBuild, ok bool, err error) {
-	first, body, _ := strings.Cut(text, "\n")
-	rest, found := strings.CutPrefix(first, buildHeaderPrefix)
-	if !found {
-		return b, false, nil
-	}
-	rest, found = strings.CutSuffix(rest, buildHeaderSuffix)
-	var rh string
-	if found {
-		var sum string
-		b.Recipe, rest, _ = strings.Cut(rest, " recipe:")
-		rh, sum, found = strings.Cut(rest, " sha256:")
-		found = found && len(sum) == 64
-	}
-	if !found || !validRecipe(b.Recipe) {
-		return b, true, fmt.Errorf("its first line is a damaged kennel build header")
-	}
-	b.RecipeHash = rh
-	b.Edited = buildHeader(b.Recipe, rh, body) != first+"\n"
-	for _, l := range lines(body) {
-		t := strings.TrimSuffix(l, "\n")
-		if m, isMarker := strings.CutPrefix(t, partPrefix); isMarker && strings.HasSuffix(m, partSuffix) {
-			src, h, _ := strings.Cut(strings.TrimSuffix(m, partSuffix), " sha256:")
-			if src != b.Recipe && includeOf("@"+src) == "" {
-				return b, true, fmt.Errorf("a marker names %s, which is neither %s nor snippets/<name>.md", src, b.Recipe)
-			}
-			b.Parts = append(b.Parts, buildPart{Source: src, Hash: h})
-			continue
-		}
-		if len(b.Parts) == 0 {
-			return b, true, fmt.Errorf("it has text before the first <!-- kennel: … --> marker")
-		}
-		b.Parts[len(b.Parts)-1].Text += l
-	}
-	return b, true, nil
-}
-
-// writeBackPlan works out which vault files an edited build changes: each
-// snippet whose part was edited, and the recipe when any of its own text
-// was or a part was removed, added or moved. A source this machine last
-// wrote back from out counts as unchanged in the vault, so a second edit to
-// one part goes back too. It returns an error, and plans nothing, when a
-// source changed both in the build and in the vault since the build, or
-// when one snippet's two parts were edited to different texts.
-func (v *vault) writeBackPlan(out string, b parsedBuild) (map[string]string, error) {
-	edited := map[string]string{}
-	var recipe strings.Builder
-	for _, p := range b.Parts {
-		if p.Source == b.Recipe {
-			recipe.WriteString(p.Text)
-			continue
-		}
-		recipe.WriteString("@" + p.Source + "\n")
-		if shortHash(p.Text) == p.Hash {
-			continue
-		}
-		if prev, seen := edited[p.Source]; seen && prev != p.Text {
-			return nil, fmt.Errorf("%s appears twice, edited to different texts; make both the same", p.Source)
-		}
-		edited[p.Source] = p.Text
-	}
-	built := map[string]string{}
-	for _, p := range b.Parts {
-		if p.Source != b.Recipe {
-			built[p.Source] = p.Hash
-		}
-	}
-	if shortHash(recipe.String()) != b.RecipeHash {
-		edited[b.Recipe] = recipe.String()
-		built[b.Recipe] = b.RecipeHash
-	}
-	ours := writtenBack(out)
-	plan := map[string]string{}
-	for rel, text := range edited {
-		raw, err := os.ReadFile(filepath.Join(v.dir, rel))
-		cur := wholeLines(string(raw))
-		if rel == b.Recipe {
-			cur = recipeForm(string(raw))
-		}
-		switch {
-		case err == nil && cur == text:
-			continue // already there, as after an earlier write-back
-		case err == nil && (shortHash(cur) == built[rel] || shortHash(cur) == ours[rel]):
-			plan[rel] = text
-		case err != nil && !errors.Is(err, fs.ErrNotExist):
-			return nil, err
-		default:
-			return nil, fmt.Errorf("%s changed both here and in the vault since this build; copy your edit into %s, then move this file aside and run `kennel build`", rel, tilde(filepath.Join(v.dir, rel)))
-		}
-	}
-	return plan, nil
+	return body.String()
 }
 
 // buildResult is what one build did, for its printed line and doctor.
 type buildResult struct {
-	Output    string   `json:"output"`
-	Recipe    string   `json:"recipe"`
-	State     string   `json:"state"` // current, wrote, missing, edited, stale, foreign, error
-	WroteBack []string `json:"wrote_back,omitempty"`
-	Trashed   string   `json:"trashed,omitempty"`
-	Problem   string   `json:"problem,omitempty"`
+	Output  string `json:"output"`
+	Recipe  string `json:"recipe"`
+	State   string `json:"state"` // current, wrote, missing, stale, foreign, error
+	Trashed string `json:"trashed,omitempty"`
+	Problem string `json:"problem,omitempty"`
 }
 
-// checkBuild reads one build's state without writing anything.
-func (v *vault) checkBuild(out, recipe string) buildResult {
+// checkBuild reads one build's state without writing anything. A file that is
+// not what the recipe renders and not what kennel last wrote there is
+// foreign: edited by hand or written by something else.
+func (v *vault) checkBuild(out, recipe string, marks bool) buildResult {
 	r := buildResult{Output: out, Recipe: recipe}
 	fail := func(format string, a ...any) buildResult {
 		r.State, r.Problem = "error", fmt.Sprintf(format, a...)
@@ -278,6 +157,7 @@ func (v *vault) checkBuild(out, recipe string) buildResult {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		r.State = "missing"
+		return r
 	case err != nil:
 		return fail("%v", err)
 	case fi.Mode()&fs.ModeSymlink != 0:
@@ -285,49 +165,39 @@ func (v *vault) checkBuild(out, recipe string) buildResult {
 	case !fi.Mode().IsRegular():
 		return fail("is not a file")
 	}
-	var cur []byte
-	if r.State == "" {
-		if cur, err = os.ReadFile(out); err != nil {
-			return fail("%v", err)
-		}
-		b, ok, perr := parseBuild(string(cur))
-		switch {
-		case !ok:
-			r.State = "foreign"
-			return r
-		case perr != nil:
-			return fail("%v; fix it by hand, or move the file aside and run `kennel build`", perr)
-		case b.Recipe != recipe:
-			return fail("was built from %s, but [builds] names %s; move the file aside and run `kennel build`", b.Recipe, recipe)
-		case b.Edited:
-			r.State = "edited"
-			return r
-		}
-	}
-	parts, text, err := v.buildParts(recipe)
+	cur, err := os.ReadFile(out)
 	if err != nil {
 		return fail("%v", err)
 	}
-	if r.State == "" {
+	parts, _, err := v.buildParts(recipe)
+	if err != nil {
+		return fail("%v", err)
+	}
+	switch {
+	case renderBuild(parts, marks) == string(cur):
 		r.State = "current"
-		if renderBuild(recipe, text, parts) != string(cur) {
-			r.State = "stale"
-		}
+	case builtHashes()[out] == shortHash(string(cur)):
+		r.State = "stale"
+	default:
+		r.State = "foreign"
 	}
 	return r
 }
 
-// runBuild brings one output up to date: it writes an edited build's parts
-// back into the vault and commits them, moves a file kennel did not build to
-// the Trash when trashForeign is set, then writes the output from the recipe.
-func (v *vault) runBuild(out, recipe string, trashForeign bool) buildResult {
-	r := v.checkBuild(out, recipe)
+// runBuild brings one output up to date: it moves a file kennel did not
+// write, or that was edited since, to the Trash when trashForeign is set,
+// then writes the output from the recipe.
+func (v *vault) runBuild(out, recipe string, marks, trashForeign bool) buildResult {
+	r := v.checkBuild(out, recipe, marks)
 	switch r.State {
-	case "error", "current":
+	case "error":
+		return r
+	case "current":
+		recordBuilt(out, string(mustRead(out)))
 		return r
 	case "foreign":
 		if !trashForeign {
-			r.Problem = "is not a kennel build; `kennel build` moves it to the Trash and writes the build"
+			r.Problem = "was not written by `kennel build`, or was edited since; `kennel build` moves it to the Trash and writes it from the recipe"
 			return r
 		}
 		t, err := trash(out)
@@ -337,75 +207,26 @@ func (v *vault) runBuild(out, recipe string, trashForeign bool) buildResult {
 		}
 		r.Trashed = t
 		logf("build: moved %s to %s", out, t)
-	case "edited":
-		wrote, err := v.writeBack(out)
-		if err != nil {
-			r.State, r.Problem = "error", err.Error()
-			return r
-		}
-		r.WroteBack = wrote
 	}
-	parts, text, err := v.buildParts(recipe)
+	parts, _, err := v.buildParts(recipe)
 	if err != nil {
 		r.State, r.Problem = "error", err.Error()
 		return r
 	}
-	built := renderBuild(recipe, text, parts)
-	if cur, err := os.ReadFile(out); err == nil && string(cur) == built {
-		r.State = "current"
-		return r
-	}
+	built := renderBuild(parts, marks)
 	if err := writeFileAtomic(out, []byte(built)); err != nil {
 		r.State, r.Problem = "error", err.Error()
 		return r
 	}
-	recordWrittenBack(out, nil) // the new markers carry what the vault holds
+	recordBuilt(out, built)
 	logf("build: wrote %s from %s", out, recipe)
 	r.State = "wrote"
 	return r
 }
 
-// writeBack writes an edited build's changed parts into the vault files
-// they name and commits them. It returns the files it changed.
-func (v *vault) writeBack(out string) ([]string, error) {
-	cur, err := os.ReadFile(out)
-	if err != nil {
-		return nil, err
-	}
-	b, ok, err := parseBuild(string(cur))
-	if !ok || err != nil {
-		return nil, fmt.Errorf("%s is not a readable kennel build: %v", tilde(out), err)
-	}
-	plan, err := v.writeBackPlan(out, b)
-	if err != nil {
-		return nil, err
-	}
-	changed := make([]string, 0, len(plan))
-	for rel := range plan {
-		changed = append(changed, rel)
-	}
-	sort.Strings(changed)
-	if len(changed) == 0 {
-		return nil, nil
-	}
-	for _, rel := range changed {
-		if err := writeFileAtomic(filepath.Join(v.dir, rel), []byte(plan[rel])); err != nil {
-			return nil, err
-		}
-	}
-	if _, err := v.commitPaths("write back edits from "+tilde(out), changed...); err != nil {
-		return nil, err
-	}
-	rec := writtenBack(out)
-	for _, rel := range changed {
-		rec[rel] = shortHash(plan[rel])
-	}
-	recordWrittenBack(out, rec)
-	logf("build: wrote back %s into %s", out, strings.Join(changed, ", "))
-	if v.remote != "" {
-		startSync()
-	}
-	return changed, nil
+func mustRead(path string) []byte {
+	b, _ := os.ReadFile(path)
+	return b
 }
 
 // writeFileAtomic replaces path by renaming a finished temp file over it,
@@ -451,7 +272,7 @@ func (c *Config) buildOutputs() []string {
 func (v *vault) runBuilds(cfg *Config, trashForeign bool) []buildResult {
 	var rs []buildResult
 	for _, out := range cfg.buildOutputs() {
-		rs = append(rs, v.runBuild(out, cfg.Builds[out], trashForeign))
+		rs = append(rs, v.runBuild(out, cfg.Builds[out], cfg.BuildMarks[out], trashForeign))
 	}
 	return rs
 }
@@ -462,9 +283,6 @@ func buildLine(r buildResult) string {
 	var s []string
 	if r.Trashed != "" {
 		s = append(s, fmt.Sprintf("moved %s to %s", out, tilde(r.Trashed)))
-	}
-	if len(r.WroteBack) > 0 {
-		s = append(s, fmt.Sprintf("wrote edits in %s back to %s", out, strings.Join(r.WroteBack, ", ")))
 	}
 	switch {
 	case r.Problem != "":
@@ -508,7 +326,7 @@ func cmdBuild(cfg *Config, args []string) int {
 // did not build; doctor reports that one.
 func (v *vault) buildsAfterSync(cfg *Config) {
 	for _, r := range v.runBuilds(cfg, false) {
-		if r.State == "wrote" || len(r.WroteBack) > 0 || r.Problem != "" {
+		if r.State == "wrote" || r.Problem != "" {
 			fmt.Fprintln(os.Stderr, "kennel: "+buildLine(r))
 		}
 	}
@@ -522,7 +340,7 @@ func doctorBuilds(cfg *Config, r *doctorReport) {
 	}
 	v := vaultAt()
 	for _, out := range cfg.buildOutputs() {
-		b := v.checkBuild(out, cfg.Builds[out])
+		b := v.checkBuild(out, cfg.Builds[out], cfg.BuildMarks[out])
 		o, rec := tilde(out), b.Recipe
 		switch b.State {
 		case "current":
@@ -531,10 +349,8 @@ func doctorBuilds(cfg *Config, r *doctorReport) {
 			r.note(false, "%s is missing; `kennel build` writes it from %s", o, rec)
 		case "stale":
 			r.note(false, "%s is out of date with %s; run `kennel build`", o, rec)
-		case "edited":
-			r.note(false, "%s was edited since it was built; `kennel build` writes the edits back to their sources", o)
 		case "foreign":
-			r.note(false, "%s is not a kennel build; `kennel build` moves it to the Trash and writes %s", o, rec)
+			r.note(false, "%s was not written by `kennel build`, or was edited since; `kennel build` moves it to the Trash and writes %s", o, rec)
 		default:
 			r.note(false, "%s %s", o, b.Problem)
 		}
@@ -581,42 +397,30 @@ func (v *vault) buildUsers(cfg *Config, rel string) []string {
 	return users
 }
 
-// writtenBackPath holds, per built file, the hash of each source's text as
-// this machine last wrote it back since the file was last written: the
-// file's markers still carry the hashes from before that write-back.
-func writtenBackPath() string {
-	return filepath.Join(home(), ".local", "state", "kennel", "written-back.json")
+// builtPath holds, per built file, the hash of the text kennel last wrote
+// there.
+func builtPath() string {
+	return filepath.Join(home(), ".local", "state", "kennel", "built.json")
 }
 
-func readWrittenBack() map[string]map[string]string {
-	all := map[string]map[string]string{}
-	if b, err := os.ReadFile(writtenBackPath()); err == nil {
+func builtHashes() map[string]string {
+	all := map[string]string{}
+	if b, err := os.ReadFile(builtPath()); err == nil {
 		json.Unmarshal(b, &all)
 	}
 	return all
 }
 
-// writtenBack is out's record, empty when it has none.
-func writtenBack(out string) map[string]string {
-	if rec := readWrittenBack()[out]; rec != nil {
-		return rec
-	}
-	return map[string]string{}
-}
-
-// recordWrittenBack replaces out's record; nil drops it.
-func recordWrittenBack(out string, rec map[string]string) {
-	all := readWrittenBack()
-	if _, had := all[out]; rec == nil && !had {
+// recordBuilt notes the text kennel wrote to out.
+func recordBuilt(out, text string) {
+	all := builtHashes()
+	h := shortHash(text)
+	if all[out] == h {
 		return
 	}
-	if rec == nil {
-		delete(all, out)
-	} else {
-		all[out] = rec
-	}
+	all[out] = h
 	b, _ := json.MarshalIndent(all, "", "  ")
-	if err := writeFileAtomic(writtenBackPath(), b); err != nil {
-		logf("build: recording write-back for %s: %v", out, err)
+	if err := writeFileAtomic(builtPath(), b); err != nil {
+		logf("build: recording %s: %v", out, err)
 	}
 }

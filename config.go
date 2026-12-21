@@ -82,17 +82,18 @@ type HooksOptIn struct {
 }
 
 type Config struct {
-	Path      string
-	Hooks     HooksOptIn
-	Shares    map[string]*Share
-	Tools     map[string]*Tool
-	Profiles  map[string]map[string]string   // profile → tool → home
-	Shared    map[string]map[string][]string // profile → tool → its own shared list, when it has one
-	Copied    map[string]copyOrigin          // a copy's absolute path → the vault item and commit it came from
-	Installed map[string][]string            // a vault item → the homes it is installed in: "<tool>" for every profile of the tool, "<tool>/<profile>" for one
-	Contexts  map[string]*AgentContext       // [contexts] merged over the built-ins
-	Builds    map[string]string              // a built file's absolute path → its vault recipe, recipes/<name>.md
-	Env       map[string]*ProfileEnv         // profile → the variables a folder routed to it gets
+	Path       string
+	Hooks      HooksOptIn
+	Shares     map[string]*Share
+	Tools      map[string]*Tool
+	Profiles   map[string]map[string]string   // profile → tool → home
+	Shared     map[string]map[string][]string // profile → tool → its own shared list, when it has one
+	Copied     map[string]copyOrigin          // a copy's absolute path → the vault item and commit it came from
+	Installed  map[string][]string            // a vault item → the homes it is installed in: "<tool>" for every profile of the tool, "<tool>/<profile>" for one
+	Contexts   map[string]*AgentContext       // [contexts] merged over the built-ins
+	Builds     map[string]string              // a built file's absolute path → its vault recipe, recipes/<name>.md
+	BuildMarks map[string]bool                // built files that carry a source line above each part
+	Env        map[string]*ProfileEnv         // profile → the variables a folder routed to it gets
 }
 
 // copyOrigin is a [copied] value, "vault:<item>@<sha>": the vault item a copy
@@ -200,7 +201,7 @@ type rawConfig struct {
 	Copied    map[string]string                 `toml:"copied"`
 	Installed map[string]string                 `toml:"installed"`
 	Contexts  map[string]rawContext             `toml:"contexts"`
-	Builds    map[string]string                 `toml:"builds"`
+	Builds    map[string]rawBuild               `toml:"builds"`
 	Env       map[string]rawProfileEnv          `toml:"env"`
 }
 
@@ -259,7 +260,7 @@ func loadConfig() (*Config, error) {
 		return nil, fmt.Errorf("%s: unknown key %s", path, und[0])
 	}
 
-	cfg := &Config{Path: path, Hooks: raw.Hooks, Tools: map[string]*Tool{}, Profiles: map[string]map[string]string{}, Shared: map[string]map[string][]string{}, Shares: map[string]*Share{}, Copied: map[string]copyOrigin{}, Installed: map[string][]string{}, Builds: map[string]string{}}
+	cfg := &Config{Path: path, Hooks: raw.Hooks, Tools: map[string]*Tool{}, Profiles: map[string]map[string]string{}, Shared: map[string]map[string][]string{}, Shares: map[string]*Share{}, Copied: map[string]copyOrigin{}, Installed: map[string][]string{}, Builds: map[string]string{}, BuildMarks: map[string]bool{}}
 	var problems []string
 	cfg.Contexts, problems = buildContexts(raw.Contexts)
 	for p, v := range raw.Copied {
@@ -280,7 +281,8 @@ func loadConfig() (*Config, error) {
 		}
 		cfg.Installed[item] = strings.Fields(v)
 	}
-	for p, recipe := range raw.Builds {
+	for p, rb := range raw.Builds {
+		recipe := rb.Recipe
 		switch abs := expand(p); {
 		case !filepath.IsAbs(abs):
 			problems = append(problems, fmt.Sprintf("[builds] %q must be an absolute path or start with ~/", p))
@@ -288,6 +290,7 @@ func loadConfig() (*Config, error) {
 			problems = append(problems, fmt.Sprintf("[builds] %q = %q must name a recipe, \"recipes/<name>.md\"", p, recipe))
 		default:
 			cfg.Builds[abs] = recipe
+			cfg.BuildMarks[abs] = rb.Marks
 		}
 	}
 	for name, rt := range raw.Tools {
@@ -540,4 +543,31 @@ func (s *Share) entries() ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// rawBuild is one [builds] value: a recipe name, or { recipe = "...", marks = true }.
+type rawBuild struct {
+	Recipe string
+	Marks  bool
+}
+
+func (b *rawBuild) UnmarshalTOML(data any) error {
+	switch v := data.(type) {
+	case string:
+		b.Recipe = v
+	case map[string]any:
+		for k, val := range v {
+			switch k {
+			case "recipe":
+				b.Recipe, _ = val.(string)
+			case "marks":
+				b.Marks, _ = val.(bool)
+			default:
+				return fmt.Errorf("[builds] has no setting %q; settings are recipe and marks", k)
+			}
+		}
+	default:
+		return fmt.Errorf("[builds] values are a recipe name or { recipe = \"...\", marks = true }")
+	}
+	return nil
 }

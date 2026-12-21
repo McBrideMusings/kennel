@@ -64,8 +64,8 @@ const usageAll = `kennel — every command
                                            a Rex pane's window, neighbour, side, ratio and label, and the command that recreates it there
   kennel doctor [--fix] [--json]           check config, links, shares, kennel's hook files, the vault, routes
                                            and this shell; --fix first creates what is missing (never deletes)
-  kennel build                             write each [builds] file from its vault recipe; an edited
-                                           build's parts go back to their snippets and recipe first
+  kennel build                             write each [builds] file from its vault recipe; a hand-edited
+                                           file goes to the Trash first
   kennel vault add <path> [--kind statusline|hook|recipe]
                                            move a skill folder, snippet, script or recipe into the vault, link it back
   kennel vault install <item> <claude|codex|pi> [--profile <name> | --tool] [--project <dir>]

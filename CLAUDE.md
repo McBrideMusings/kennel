@@ -9,7 +9,7 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   rewrite config.toml through `tomledit.go`'s line editors (one share array, one table entry: `[copied]`, `[installed]` and `[vault] home`), `hooks.go` generates Codex and pi hook files from Claude's hook list, `codextrust.go` has `codex app-server` trust the Codex entries kennel wrote and doctor check them, `install.go` holds the `[installed]` record, per-profile `vault install`, and the `doctor --fix` step that turns a profile's links into the base into its own folders, `hookreg.go` registers a hook in a profile's `settings.json`, `setup.go` plans and writes kennel's own hooks (into the base and each profile home that owns the file) into Claude's settings.json, those generated files and the embedded `skill/SKILL.md` into each harness (`kennel doctor --fix` runs it),
   `hookrun.go` is the `kennel hook` wrapper, `vault.go` holds the vault store and `kennel vault`, `vaultcopy.go` its install, rm, copy and update, `vaultls.go` its ls and unlink, `vaultvenv.go` the uv venvs built for skills that declare `requirements.txt`, `plugin.go` the Claude plugins kept as vault skills (their hooks and doctor's Plugins section), `statusline.go` the status line install that writes Claude's `statusLine`, `vaultsync.go` its join and sync with the optional `[vault] home` git repository and `vault status`,
   `compat.go` is the compatibility table every command checks and `kennel harness compat`,
-  `build.go` is `kennel build`, which writes each `[builds]` file from its vault recipe and writes edits back to their snippets,
+  `build.go` is `kennel build`, which writes each `[builds]` file from its vault recipe,
   `harness.go` is `kennel harness show`, which reads what Claude, Codex or pi gets in one scope,
   `recent.go` is `kennel harness recent`, the project picker's folders,
   `mcp.go` is `kennel mcp`, the stdio MCP server serving `app/harness.html` (marked and DOMPurify inlined from
@@ -22,7 +22,7 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
 - `kennel env` runs on every `cd` in every shell. Keep it to one config read, one routes
   read and one `git rev-parse`.
 - `kennel doctor` checks and writes nothing; its Codex trust check starts `codex app-server` only in a home Codex has already run in, since app-server makes its state files in a fresh one; `doctor --fix` (profile links, share links, setup files, builds) never moves or deletes anything; it reports and exits 1.
-  `kennel build` writes only the files `[builds]` names, moves a file there it did not build to the Trash, and writes back only parts whose text changed since the build. `vault add` moves the
+  `kennel build` writes only the files `[builds]` names, moves a file there it did not write, or that was edited since, to the Trash. `vault add` moves the
   original to the Trash and links the vault copy in its place; `vault install` does the same
   only for an original whose files equal the item's last commit.
   `vault update` replaces a copy's files only when they match the vault commit it records.
