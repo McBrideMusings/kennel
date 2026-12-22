@@ -59,8 +59,8 @@ and hook scripts that syncs between machines. `kennel help` prints every command
 - `[vault] home` in `~/.config/kennel/config.toml` names the one home repository every
   machine syncs with; `kennel vault join <home>` sets it on a new machine and links nothing. `kennel vault sync` merges home's commits and pushes this machine's.
   It also runs at every session start and after every vault edit.
-- `kennel vault status` reports commits ahead of and behind home without the network, and
-  lists conflict copies.
+- `kennel status` reports commits ahead of and behind home without the network and counts
+  conflict copies; `kennel doctor` lists each one.
 - When two machines changed the same file, home's version stays in place and this machine's
   goes to `vault/.conflicts/<host>/<path>`. Merge it by hand into the item, then delete the
   conflict copy; conflict copies are never committed.

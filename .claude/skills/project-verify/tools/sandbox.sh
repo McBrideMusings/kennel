@@ -213,7 +213,7 @@ check "this machine's sync rebuilds its file with c's edit" bash -c "'$BIN' vaul
 # doctor each name c's link and the unlink that keeps a copy.
 check "vault rm on this machine removes a hook only c links" bash -c "'$BIN' vault rm hooks/guard.sh >/dev/null && '$BIN' vault sync >/dev/null && ! git --git-dir='$HOMEGIT' ls-tree -r --name-only main | grep -qx hooks/guard.sh"
 check "c's sync names its link to the removed hook" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault sync 2>&1 | grep -qF '~/.claude/hooks/guard.sh links to hooks/guard.sh, which the vault no longer holds; \`kennel vault unlink ~/.claude/hooks/guard.sh\` keeps a copy'"
-check "c's vault status lists the dangling link" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc doctor 2>/dev/null | grep -qF '~/.claude/hooks/guard.sh links to hooks/guard.sh'"
+check "c's doctor lists the dangling link" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc doctor 2>/dev/null | grep -qF '~/.claude/hooks/guard.sh links to hooks/guard.sh'"
 check "c's doctor fails the link and names unlink" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; cd '$C' && onc doctor 2>/dev/null | grep -qF 'FAIL  ~/.claude/hooks/guard.sh links to hooks/guard.sh, which the vault no longer holds; \`kennel vault unlink ~/.claude/hooks/guard.sh\` keeps a copy'"
 check "c's unlink keeps the removed hook as a file" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault unlink '$C/.claude/hooks/guard.sh' >/dev/null && test -f '$C/.claude/hooks/guard.sh' && test ! -L '$C/.claude/hooks/guard.sh' && grep -qx 'exit 0' '$C/.claude/hooks/guard.sh'"
 # Profile-owned folders: install --profile moves an item to work's own home and
