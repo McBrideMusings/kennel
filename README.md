@@ -414,6 +414,8 @@ shows each one's state. `vault rm` refuses a snippet any recipe includes and a r
 
 An entry can be a table, `"~/.claude/CLAUDE.md" = { recipe = "recipes/agent.md", marks = true }`.
 `marks = true` puts a `<!-- kennel: <source> -->` line above each part; it is off by default.
+Claude Code removes those lines before the model sees the file. Codex and pi do not: in an
+`AGENTS.md`, every marker is sent to the model in every session.
 
 The edit hook is `kennel hook vault`, which `kennel doctor --fix` wires into Claude, Codex
 (matching `apply_patch` too, one call per file) and pi. `kennel hook` sets `KENNEL_HARNESS`
