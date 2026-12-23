@@ -11,16 +11,17 @@ description: "kennel: prove a change works on the real CLI — routing, expiry, 
    deletes its sandbox. Its vault cases hold the per-item model: only linked items sync, a
    joining machine links nothing and keeps its own folders, and a link to an item another
    machine removed shows in that sync and in `kennel doctor`. Its build cases
-   carry a recipe to a second machine, move its hand-written file only on `kennel build`, and
-   take that machine's edit back through home into this machine's rebuilt file.
-3. `bash .claude/skills/project-verify/tools/hooks.sh` — runs this Mac's real hook scripts (their vault copies, wired or not) through
+   carry a recipe to a second machine, move its hand-written file and its edited built file to
+   the Trash only on `kennel build`, and carry a snippet edited there through home into this
+   machine's rebuilt file.
+3. `bash .claude/skills/project-verify/tools/hooks.sh` — runs this machine's real hook scripts (their vault copies, wired or not) through
    `kennel hook codex|pi` (attribution deny, ask→deny, rewrite→deny, a two-file apply_patch,
    a pi deny), then `kennel doctor --fix` in a throwaway HOME seeded with copies of the real
    `~/.codex/hooks.json` and `~/.claude/settings.json`: opt-in off leaves Codex's hooks and
    pi's extensions alone, the kennel skill lands in all three skills folders, settings.json
-   carries kennel's edit hook once with every other key unchanged, a second apply is byte-identical, and the herdr and github-owner entries survive; last it loads the
+   carries kennel's edit hook once with every other key unchanged, a second apply is byte-identical, and a foreign Codex entry survives (herdr's and github-owner's too, `SKIP` where the machine has none); last it loads the
    generated pi extension with pi's own jiti and fires its handlers, and checks a hook's payload
-   carries the session id pi's `sessionManager` gives. Every line `PASS`, exit 0.
+   carries the session id pi's `sessionManager` gives. No `FAIL` line, exit 0.
 4. `KENNEL_FISH=<fish binary> bash .claude/skills/project-verify/tools/shells.sh` — sources
    `kennel shell bash` in `/bin/bash` (3.2) and Homebrew bash and `kennel shell fish` in fish,
    cds into two routed directories (one home holding `'` and `\`) and out, and checks the

@@ -2,7 +2,7 @@
 # Drives every kennel command against a throwaway HOME and checks the output.
 set -u
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
-S=$(mktemp -d)
+S=$(mktemp -d /var/tmp/kennel-verify.XXXXXX) || exit 1 # `harness recent` drops folders under /tmp, Linux's mktemp default
 trap 'rm -rf "$S"' EXIT
 BIN=$S/kennel
 (cd "$REPO" && go build -o "$BIN" .) || { echo "FAIL build"; exit 1; }
@@ -12,6 +12,9 @@ fails=0
 check() { # check <name> <command...>: passes when the command exits 0
   local name=$1; shift
   if "$@" >/dev/null 2>&1; then echo "PASS $name"; else echo "FAIL $name"; fails=$((fails + 1)); fi
+}
+edit() { # edit <sed expression> <file>: in place; BSD and GNU sed both take a joined backup suffix
+  sed -i.bak "$1" "$2" && rm "$2.bak"
 }
 
 mkdir -p "$S/.claude/skills" "$S/.codex/skills" "$S/.pi/agent/skills" "$S/Work/repo" "$KENNEL_CONFIG_DIR"
@@ -119,7 +122,7 @@ check "share add --link links the new path" bash -c "'$BIN' share add instructio
 check "share rm --link removes it" bash -c "'$BIN' share rm instructions --link '$S/.codex/AGENTS.md' && ! test -e '$S/.codex/AGENTS.md' && cmp -s '$S/config.before' '$KENNEL_CONFIG_DIR/config.toml'"
 check "share rm refuses to empty a share" bash -c "! '$BIN' share rm skills diagnose 2>/dev/null && test -L '$S/.agents/skills/diagnose' && cmp -s '$S/config.before' '$KENNEL_CONFIG_DIR/config.toml'"
 check "share add and rm logged" bash -c "grep -q 'share: added dropped to \[shares.skills\] items' '$S/.local/state/kennel/kennel.log' && grep -q 'share: removed .*/.codex/AGENTS.md -> ' '$S/.local/state/kennel/kennel.log'"
-sed -i '' 's/^items  = \["diagnose"\]$/items  = "*"/' "$KENNEL_CONFIG_DIR/config.toml"
+edit 's/^items  = \["diagnose"\]$/items  = "*"/' "$KENNEL_CONFIG_DIR/config.toml"
 check "items = \"*\" links every source entry" bash -c "'$BIN' share apply skills && test -L '$S/.agents/skills/other' && test -L '$S/.agents/skills/dropped'"
 mkdir -p "$S/.claude/skills/fresh"
 check "items = \"*\" links a new entry with no config edit" bash -c "'$BIN' share apply skills | grep -q '^linked    ~/.agents/skills/fresh '"
@@ -132,7 +135,7 @@ REC="$S/.local/state/kennel/links"
 "$BIN" share apply >/dev/null
 check "share apply records each link" bash -c "grep -qx '$S/.pi/agent/AGENTS.md	$S/.claude/AGENTS.md' '$REC' && grep -q '^$S/.agents/skills/diagnose	' '$REC'"
 "$BIN" share add instructions --link '~/.gemini/AGENTS.md' >/dev/null
-sed -i '' 's|^links  = \["~/.pi/agent/AGENTS.md", "~/.gemini/AGENTS.md"\]$|links  = ["~/.pi/agent/AGENTS.md"]|' "$KENNEL_CONFIG_DIR/config.toml"
+edit 's|^links  = \["~/.pi/agent/AGENTS.md", "~/.gemini/AGENTS.md"\]$|links  = ["~/.pi/agent/AGENTS.md"]|' "$KENNEL_CONFIG_DIR/config.toml"
 check "doctor fails on a file-share link that left config" bash -c "cd '$S' && '$BIN' doctor | grep -q '^FAIL  recorded orphan    ~/.gemini/AGENTS.md → ~/.claude/AGENTS.md'"
 check "share prune removes it and its line" bash -c "'$BIN' share prune | grep -q '^pruned    ~/.gemini/AGENTS.md' && ! test -L '$S/.gemini/AGENTS.md' && ! grep -q gemini '$REC' && test -L '$S/.pi/agent/AGENTS.md'"
 printf '%s\t%s\n' "$S/.gemini/AGENTS.md" "$S/.claude/AGENTS.md" >> "$REC"
@@ -190,25 +193,27 @@ check "vault install links a hook into Claude's hooks" bash -c "$(declare -f onc
 check "vault install refuses a hook into codex with its compat cell" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; ! onc vault install hooks/guard.sh codex 2>'$S/c.err' && grep -q 'hook in codex: generates: ' '$S/c.err'"
 check "vault ls says where c links each item" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault ls | grep -A1 '^hooks/guard.sh  linked:' | grep -q '~/.claude/hooks/guard.sh  (claude)' && onc vault ls | grep -q '^skills/recomp  not linked'"
 check "this machine's sync brings the hook, never a link to it" bash -c "'$BIN' vault sync >/dev/null && test -f '$V/vault/hooks/guard.sh' && test ! -e '$S/.claude/hooks/guard.sh'"
-# Builds: a recipe made here builds a file on c after c's sync; c's edit to
-# its built file goes back to the snippet, reaches home, and this machine's
-# next sync rebuilds its own file with it. A hand-written file is never moved
-# by a sync, only by kennel build.
+# Builds: a recipe made here builds a file on c after c's sync. A hand-written
+# file, or a built file edited since, is never moved by a sync, only by kennel
+# build, which puts it in the Trash and leaves the snippet alone. A snippet
+# edited on c reaches this machine's built file on its next sync.
 printf '## Shared\nshared rule\n' > "$S/src-shared.md"
 printf '# machine\n@snippets/src-shared.md\nmachine text\n' > "$S/m.md"
 "$BIN" vault add "$S/src-shared.md" >/dev/null && "$BIN" vault add "$S/m.md" --kind recipe >/dev/null
 printf '\n[builds]\n"~/.claude/BUILT.md" = "recipes/m.md"\n' >> "$KENNEL_CONFIG_DIR/config.toml"
-check "kennel build writes the file from the recipe" bash -c "'$BIN' build | grep -qF 'wrote ~/.claude/BUILT.md from recipes/m.md' && grep -qx 'shared rule' '$S/.claude/BUILT.md' && grep -q '^<!-- kennel: snippets/src-shared.md sha256:' '$S/.claude/BUILT.md'"
+check "kennel build writes the file from the recipe" bash -c "'$BIN' build | grep -qF 'wrote ~/.claude/BUILT.md from recipes/m.md' && grep -qx 'shared rule' '$S/.claude/BUILT.md' && grep -qx 'machine text' '$S/.claude/BUILT.md' && ! grep -qF '<!-- kennel' '$S/.claude/BUILT.md'"
 check "doctor passes the build" bash -c "cd '$S/Work' && '$BIN' doctor 2>/dev/null | grep -qF 'ok    ~/.claude/BUILT.md is built from recipes/m.md'"
 check "vault rm refuses a snippet a recipe includes" bash -c "rm '$S/src-shared.md' && '$BIN' vault rm snippets/src-shared.md 2>&1 | grep -q 'still used by' && test -f '$V/vault/snippets/src-shared.md'"
 "$BIN" vault sync >/dev/null 2>&1
 echo "c's own notes" > "$C/.claude/CLAUDE.md"
 printf '\n[builds]\n"~/.claude/CLAUDE.md" = "recipes/m.md"\n' >> "$C/.cfg/config.toml"
-check "c's sync leaves its hand-written file and doctor names it" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault sync >/dev/null 2>&1; grep -qx \"c's own notes\" '$C/.claude/CLAUDE.md' && cd '$C' && onc doctor 2>/dev/null | grep -qF 'FAIL  ~/.claude/CLAUDE.md is not a kennel build'"
+check "c's sync leaves its hand-written file and doctor names it" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault sync >/dev/null 2>&1; grep -qx \"c's own notes\" '$C/.claude/CLAUDE.md' && cd '$C' && onc doctor 2>/dev/null | grep -qF 'FAIL  ~/.claude/CLAUDE.md was not written by \`kennel build\`'"
 check "c's kennel build moves it to the Trash and builds" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc build | grep -qF 'moved ~/.claude/CLAUDE.md to ~/.Trash/' && grep -qx 'shared rule' '$C/.claude/CLAUDE.md' && grep -qx \"c's own notes\" '$C/.Trash/CLAUDE.md'"
-sed -i '' 's/^shared rule$/shared rule, edited on c/' "$C/.claude/CLAUDE.md"
-check "c's edit goes back to the snippet and reaches home" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc build | grep -qF 'back to snippets/src-shared.md' && for i in \$(seq 50); do git --git-dir='$HOMEGIT' show main:snippets/src-shared.md | grep -q 'edited on c' && exit 0; sleep 0.1; done; exit 1"
-check "this machine's sync rebuilds its file with c's edit" bash -c "'$BIN' vault sync >/dev/null 2>&1; grep -qx 'shared rule, edited on c' '$S/.claude/BUILT.md' && grep -qx 'machine text' '$S/.claude/BUILT.md'"
+edit 's/^shared rule$/shared rule, edited on c/' "$C/.claude/CLAUDE.md"
+check "c's sync leaves its edited built file and doctor names it" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault sync >/dev/null 2>&1; grep -qx 'shared rule, edited on c' '$C/.claude/CLAUDE.md' && cd '$C' && onc doctor 2>/dev/null | grep -qF 'FAIL  ~/.claude/CLAUDE.md was not written by \`kennel build\`, or was edited since'"
+check "c's kennel build moves the edited file to the Trash and leaves the snippet" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc build | grep -qF 'moved ~/.claude/CLAUDE.md to ~/.Trash/' && grep -qx 'shared rule' '$C/.claude/CLAUDE.md' && grep -rqx 'shared rule, edited on c' '$C/.Trash' && grep -qx 'shared rule' '$C/.local/share/kennel/vault/snippets/src-shared.md'"
+edit 's/^shared rule$/shared rule, new on c/' "$C/.local/share/kennel/vault/snippets/src-shared.md"
+check "a snippet edited on c reaches this machine's built file by sync" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault sync >/dev/null 2>&1; '$BIN' vault sync >/dev/null 2>&1; grep -qx 'shared rule, new on c' '$S/.claude/BUILT.md' && grep -qx 'machine text' '$S/.claude/BUILT.md'"
 # Removed items: this machine removes the hook c linked; c's sync, status and
 # doctor each name c's link and the unlink that keeps a copy.
 check "vault rm on this machine removes a hook only c links" bash -c "'$BIN' vault rm hooks/guard.sh >/dev/null && '$BIN' vault sync >/dev/null && ! git --git-dir='$HOMEGIT' ls-tree -r --name-only main | grep -qx hooks/guard.sh"
@@ -222,7 +227,7 @@ printf '[profiles.work]\nclaude = "~/.claude-work"\n' >> "$C/.cfg/config.toml"
 mkdir -p "$C/.claude-work"
 check "vault install --profile work links work's own skills and records it" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; onc vault install recomp claude --profile work >/dev/null && test \"\$(readlink '$C/.claude-work/skills/recomp')\" = '$C/.local/share/kennel/vault/skills/recomp' && test ! -L '$C/.claude/skills/recomp' && grep -qx '\"skills/recomp\" = \"claude/work\"' '$C/.cfg/config.toml'"
 check "doctor --fix makes a base link in a profile home a folder of its own" bash -c "$(declare -f onc); C='$C' BIN='$BIN'; mkdir -p '$C/.claude/agents' && echo a > '$C/.claude/agents/x.md' && ln -s '$C/.claude/agents' '$C/.claude-work/agents' && onc doctor --fix >/dev/null 2>&1; test -d '$C/.claude-work/agents' && test ! -L '$C/.claude-work/agents' && test -f '$C/.claude-work/agents/x.md' && test -f '$C/.claude/agents/x.md'"
-sed -i '' "s|^home = .*|home = \"$S/missing.git\"|" "$KENNEL_CONFIG_DIR/config.toml"
+edit "s|^home = .*|home = \"$S/missing.git\"|" "$KENNEL_CONFIG_DIR/config.toml"
 check "home unreachable: other commands carry on, vault sync exits 1" bash -c "'$BIN' vault ls >/dev/null 2>&1 && ! '$BIN' vault sync 2>/dev/null"
 check "sync logged" grep -q 'vault sync: .* pulled [0-9]* commits, pushed [0-9]*' "$S/.local/state/kennel/kennel.log"
 cp "$S/config.novault" "$KENNEL_CONFIG_DIR/config.toml"
@@ -252,7 +257,7 @@ cp "$KENNEL_CONFIG_DIR/config.toml" "$S/config.profiles"
 printf '[profiles.solo]\nclaude = { home = "~/.claude-solo", shared = ["skills"] }\n' >> "$KENNEL_CONFIG_DIR/config.toml"
 check "a profile's own shared list links only its items" bash -c "'$BIN' doctor --fix >/dev/null 2>&1; test -L '$S/.claude-solo/skills' && ! test -e '$S/.claude-solo/CLAUDE.md' && test -L '$S/.claude-work/CLAUDE.md'"
 (cd "$S/Work" && "$BIN" env > "$S/env.strings")
-sed -i '' 's|^claude = "~/.claude-work"$|claude = { home = "~/.claude-work", shared = ["skills"] }|' "$KENNEL_CONFIG_DIR/config.toml"
+edit 's|^claude = "~/.claude-work"$|claude = { home = "~/.claude-work", shared = ["skills"] }|' "$KENNEL_CONFIG_DIR/config.toml"
 check "kennel env is byte-identical with the table form" bash -c "cd '$S/Work' && '$BIN' env | cmp -s - '$S/env.strings'"
 check "doctor --fix gives the profile its own copy of an item it stopped sharing" bash -c "'$BIN' doctor --fix >/dev/null 2>&1; test -f '$S/.claude-work/CLAUDE.md' && test ! -L '$S/.claude-work/CLAUDE.md' && cmp -s '$S/.claude-work/CLAUDE.md' '$S/.claude/CLAUDE.md' && test -f '$S/.claude/CLAUDE.md'"
 check "doctor reports no unshared link after the fix" bash -c "cd '$S/Work' && ! '$BIN' doctor | grep -q 'unshared'"

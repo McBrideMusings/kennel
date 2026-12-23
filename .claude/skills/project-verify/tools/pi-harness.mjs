@@ -1,6 +1,6 @@
 // Load the generated pi extension with pi's own jiti and fire its handlers.
 import { createRequire } from "node:module";
-const require = createRequire(process.env.PI_NM + "/jiti/package.json");
+const require = createRequire(process.env.PI_JS);
 const { createJiti } = require("jiti");
 const jiti = createJiti(import.meta.url);
 const mod = await jiti.import(process.argv[2]);

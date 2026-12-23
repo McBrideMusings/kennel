@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Drives the hook wrapper over this Mac's real Claude hook scripts (from the kennel vault, linked
+# Drives the hook wrapper over this machine's real Claude hook scripts (from the kennel vault, linked
 # into ~/.claude/hooks or not) and checks apply in a throwaway HOME seeded with copies of the real
 # hooks.json and settings.json. Real files are only read. Exits 1 when any case fails.
 set -uo pipefail
@@ -57,11 +57,13 @@ echo "== 7. sandbox HOME with copies of the real hooks.json and settings.json"
 S=$(mktemp -d)
 mkdir -p "$S/.claude" "$S/.codex" "$S/.cfg" "$S/.pi/agent/extensions"
 cp "$H/.claude/settings.json" "$S/.claude/"; ln -s "$H/.claude/hooks" "$S/.claude/hooks"
-cp "$H/.codex/hooks.json" "$S/.codex/"; cp "$H/.pi/agent/extensions/loop-guard.ts" "$S/.pi/agent/extensions/"
+# an entry kennel did not write, so the foreign-entry case has one on every machine
+jq '.hooks.PreToolUse += [{matcher:"Bash",hooks:[{type:"command",command:"python3 /opt/foreign-entry.py"}]}]' "$H/.codex/hooks.json" > "$S/.codex/hooks.json"; cp "$S/.codex/hooks.json" "$S/codex-before.json"
+cp "$H/.pi/agent/extensions/loop-guard.ts" "$S/.pi/agent/extensions/"
 printf '[tools.claude]\nbase="~/.claude"\nshared=[]\n[tools.codex]\nbase="~/.codex"\nshared=[]\n[contexts.rex]\ntext=""\n' > "$S/.cfg/config.toml"
-before=$(cd "$S" && find .codex .pi -type f -not -path '*/skills/kennel/*' -exec shasum {} +)
+before=$(cd "$S" && find .codex .pi -type f -not -path '*/skills/kennel/*' -exec cksum {} +)
 HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" doctor --fix >/dev/null 2>&1
-after=$(cd "$S" && find .codex .pi -type f -not -path '*/skills/kennel/*' -exec shasum {} +)
+after=$(cd "$S" && find .codex .pi -type f -not -path '*/skills/kennel/*' -exec cksum {} +)
 [ "$before" = "$after" ] && pass "opt-in off, no context text: .codex hooks and .pi extensions byte-identical" || fail "opt-in off changed files"
 for d in .claude/skills .codex/skills .pi/agent/skills; do
   cmp -s "$S/$d/kennel/SKILL.md" "$(dirname "$0")/../../../../skill/SKILL.md" && pass "kennel skill written to $d" || fail "kennel skill missing in $d"
@@ -72,14 +74,15 @@ o1=$(jq -c 'del(.hooks)' "$H/.claude/settings.json"); o2=$(jq -c 'del(.hooks)' "
 [ "$o1" = "$o2" ] && pass "every other settings.json key unchanged" || fail "setup changed other settings keys"
 printf '[hooks]\ncodex=true\npi=true\n' >> "$S/.cfg/config.toml"
 HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" doctor --fix >/dev/null 2>&1
-s1=$(shasum "$S/.codex/hooks.json")
+s1=$(cksum "$S/.codex/hooks.json")
 HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" doctor --fix >/dev/null 2>&1
-s2=$(shasum "$S/.codex/hooks.json")
+s2=$(cksum "$S/.codex/hooks.json")
 [ "$s1" = "$s2" ] && pass "second fix byte-identical" || fail "second fix changed"
-for f in 'herdr-agent-state.sh session' 'github-owner.py'; do
-  a=$(jq -c --arg f "$f" '[.hooks[][] | .hooks[] | select(.command|contains($f))]' "$H/.codex/hooks.json")
+for f in foreign-entry.py 'herdr-agent-state.sh session' 'github-owner.py'; do
+  a=$(jq -c --arg f "$f" '[.hooks[][] | .hooks[] | select(.command|contains($f))]' "$S/codex-before.json")
+  [ "$a" = "[]" ] && [ "$f" != foreign-entry.py ] && { echo "SKIP foreign entry not on this machine: $f"; continue; }
   b=$(jq -c --arg f "$f" '[.hooks[][] | .hooks[] | select(.command|contains($f))]' "$S/.codex/hooks.json")
-  [ "$a" = "$b" ] && pass "foreign entry unchanged: $f" || fail "foreign entry changed: $f"
+  [ "$a" != "[]" ] && [ "$a" = "$b" ] && pass "foreign entry unchanged: $f" || fail "foreign entry changed: $f"
 done
 echo "groups per event: $(jq -c '.hooks | map_values(length)' "$S/.codex/hooks.json")"
 echo "handlers generated: $(jq '[.hooks[][] | .hooks[] | select(.command|contains(" hook codex -- "))] | length' "$S/.codex/hooks.json")"
@@ -88,14 +91,23 @@ ls "$S/.pi/agent/extensions"
 HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" doctor 2>&1 | sed -n '/^Setup/,/^Routes/p'
 rm -rf "$S"
 
-echo "== 8. the generated pi extension, loaded with pi's own jiti, against the real hook list"
-NM=$H/.pi/agent/install/current-version; NM=$H/.pi/agent/install/releases/$(cat "$NM")/node_modules
-S=$(mktemp -d); mkdir -p "$S/.claude" "$S/.cfg"; cp "$H/.claude/settings.json" "$S/.claude/"; ln -s "$H/.claude/hooks" "$S/.claude/hooks"
+echo "== 8. the generated pi extension, loaded with pi's own jiti, against the real hook list plus the broad-kill guard"
+# pi's own script, which jiti resolves from: the managed install's current release, else the
+# first pi on PATH that is a script and not a launcher such as Wheel's.
+PI_JS=
+while IFS= read -r c; do
+  c=$(realpath "$c" 2>/dev/null) && [[ $c == *.js ]] && { PI_JS=$c; break; }
+done < <(echo "$H/.pi/agent/install/releases/$(cat "$H/.pi/agent/install/current-version" 2>/dev/null)/node_modules/.bin/pi"; type -ap pi)
+[ -n "$PI_JS" ] && echo "pi: $PI_JS" || echo "no installed pi found: the pi extension cases fail"
+S=$(mktemp -d); mkdir -p "$S/.claude/hooks" "$S/.cfg"
+# the broad-kill case needs its guard, which not every machine wires; kennel lists only scripts under ~/.claude/hooks
+ln -s "$H/.claude/hooks/"* "$S/.claude/hooks/"; ln -sf "$VH/no-broad-kill-guard.sh" "$S/.claude/hooks/"
+jq '.hooks.PreToolUse += [{matcher:"Bash",hooks:[{type:"command",command:"bash ~/.claude/hooks/no-broad-kill-guard.sh"}]}]' "$H/.claude/settings.json" > "$S/.claude/settings.json"
 printf '[tools.claude]\nbase="~/.claude"\nshared=[]\n[hooks]\npi=true\n' > "$S/.cfg/config.toml"
 HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" doctor --fix >/dev/null 2>&1
-out=$(HOME=$S KENNEL_CONFIG_DIR=$S/.cfg PI_NM=$NM node "$(dirname "$0")/pi-harness.mjs" "$S/.pi/agent/extensions/kennel-hooks.ts" 2>&1); echo "$out"
+out=$(HOME=$S KENNEL_CONFIG_DIR=$S/.cfg PI_JS=$PI_JS node "$(dirname "$0")/pi-harness.mjs" "$S/.pi/agent/extensions/kennel-hooks.ts" 2>&1); echo "$out"
 echo "$out" | grep -q '^broad kill -> {"block":true' && echo "$out" | grep -q '^ls -> undefined' && pass "pi extension blocks a guarded call and passes ls" || fail "pi extension"
-out=$(KENNEL_CONFIG_DIR=/nonexistent PI_NM=$NM node "$(dirname "$0")/pi-harness.mjs" "$S/.pi/agent/extensions/kennel-hooks.ts" 2>&1)
+out=$(KENNEL_CONFIG_DIR=/nonexistent PI_JS=$PI_JS node "$(dirname "$0")/pi-harness.mjs" "$S/.pi/agent/extensions/kennel-hooks.ts" 2>&1)
 echo "$out" | grep -q '^ls -> {"block":true' && pass "pi extension blocks every call when the list fails" || fail "pi fail-closed"
 rm -rf "$S"
 
@@ -105,7 +117,7 @@ printf '#!/bin/sh\n# kennel-hook: portable\ncat >> "%s/payloads.jsonl"; echo >> 
 jq -n --arg c "sh $S/.claude/hooks/capture.sh" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[{type:"command",command:$c}]}],PostToolUse:[{matcher:"Bash",hooks:[{type:"command",command:$c}]}]}}' > "$S/.claude/settings.json"
 printf '[tools.claude]\nbase="%s/.claude"\nshared=[]\n[hooks]\npi=true\n' "$S" > "$S/.cfg/config.toml"
 HOME=$S KENNEL_CONFIG_DIR=$S/.cfg "$K" doctor --fix >/dev/null 2>&1
-HOME=$S KENNEL_CONFIG_DIR=$S/.cfg PI_CWD=$S/work PI_NM=$NM node "$(dirname "$0")/pi-harness.mjs" "$S/.pi/agent/extensions/kennel-hooks.ts" >/dev/null 2>&1
+HOME=$S KENNEL_CONFIG_DIR=$S/.cfg PI_CWD=$S/work PI_JS=$PI_JS node "$(dirname "$0")/pi-harness.mjs" "$S/.pi/agent/extensions/kennel-hooks.ts" >/dev/null 2>&1
 ids=$(jq -rs 'map("\(.hook_event_name) \(.session_id)") | join(", ")' "$S/payloads.jsonl" 2>&1); echo "payloads: $ids"
 [ "$ids" = "PreToolUse 019a-pi-harness, PreToolUse 019a-pi-harness, PreToolUse 019a-pi-harness, PostToolUse 019a-pi-harness" ] && pass "every pi payload carries the session id" || fail "pi payload session id"
 rm -rf "$S"
