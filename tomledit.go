@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
 // tomlArray is one array of strings found in config.toml's text, so share add
@@ -346,4 +349,91 @@ func tomlKey(t string) (key string, n int, ok bool) {
 		return "", 0, false
 	}
 	return key, len(t) - len(rest) + 1, true
+}
+
+// setRootKey returns src with the top-level key set to value, or removed when
+// value is "": an existing line's value replaced, key and comment kept; else a
+// new line after the last top-level key, before the first table. Every other
+// line stays as it was. The result is decoded again, and an edit that changed
+// anything but key is an error.
+func setRootKey(src []byte, key, value string) ([]byte, error) {
+	nl := "\n"
+	if bytes.Contains(src, []byte("\r\n")) {
+		nl = "\r\n"
+	}
+	var out []byte
+	at, done := -1, false
+	lines := bytes.SplitAfter(src, []byte("\n"))
+	for i, off := 0, 0; i < len(lines); i++ {
+		l, start := lines[i], off
+		off += len(l)
+		raw := strings.TrimSuffix(strings.TrimSuffix(string(l), "\n"), "\r")
+		t := strings.TrimSpace(stripComment(raw))
+		if strings.HasPrefix(t, "[") {
+			if at < 0 {
+				at = start
+			}
+			break
+		}
+		k, n, ok := tomlKey(t)
+		if !ok {
+			continue
+		}
+		// An array or string can run over more lines: take lines until the
+		// value decodes on its own.
+		for i+1 < len(lines) {
+			if _, err := toml.Decode(string(src[start:off]), &map[string]any{}); err == nil {
+				break
+			}
+			i++
+			off += len(lines[i])
+		}
+		at = off
+		if k != key {
+			continue
+		}
+		rest := src[off:]
+		if value == "" {
+			out = append(append([]byte{}, src[:start]...), rest...)
+		} else {
+			lead := len(raw) - len(strings.TrimLeft(raw, " \t"))
+			line := raw[:lead+n] + " " + strconv.Quote(value)
+			if c := strings.TrimSpace(raw[len(stripComment(raw)):]); c != "" {
+				line += " " + c
+			}
+			out = append(append(append([]byte{}, src[:start]...), line+string(l[len(raw):])...), rest...)
+		}
+		done = true
+		break
+	}
+	switch {
+	case done:
+	case value == "":
+		return src, nil
+	default:
+		if at < 0 {
+			at = len(src)
+		}
+		entry := key + " = " + strconv.Quote(value) + nl
+		if at > 0 && src[at-1] != '\n' {
+			entry = nl + strings.TrimSuffix(entry, nl)
+		}
+		out = append(append(append([]byte{}, src[:at]...), entry...), src[at:]...)
+	}
+	before, after := map[string]any{}, map[string]any{}
+	if _, err := toml.Decode(string(src), &before); err != nil {
+		return nil, err
+	}
+	if _, err := toml.Decode(string(out), &after); err != nil {
+		return nil, fmt.Errorf("setting %s would break the file (%v); edit it by hand", key, err)
+	}
+	if value == "" {
+		delete(before, key)
+	} else {
+		before[key] = value
+	}
+	if !reflect.DeepEqual(before, after) {
+		return nil, fmt.Errorf("kennel cannot set %s in this file's layout; edit it by hand", key)
+	}
+	return out, nil
 }

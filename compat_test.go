@@ -22,7 +22,7 @@ func TestCompatTableComplete(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s: no cell for %s", r.Element, h)
 			}
-			if !slices.Contains([]Support{Links, Generates, ReadsOnly, Unsupported}, c.Support) {
+			if !slices.Contains([]Support{Links, Generates, Syncs, ReadsOnly, Unsupported}, c.Support) {
 				t.Errorf("%s in %s: unknown support %q", r.Element, h, c.Support)
 			}
 			if strings.TrimSpace(c.Reason) == "" {

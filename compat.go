@@ -14,6 +14,7 @@ type Support string
 const (
 	Links       Support = "links"
 	Generates   Support = "generates"
+	Syncs       Support = "syncs"
 	ReadsOnly   Support = "reads only"
 	Unsupported Support = "unsupported"
 )
@@ -70,8 +71,8 @@ var compat = []compatRow{
 		Cell{Generates, "kennel build writes AGENTS.md as a real file from a vault recipe in [builds]; harness show guidance lists it"},
 		Cell{Generates, "kennel build writes AGENTS.md as a real file from a vault recipe in [builds]; harness show guidance lists it"}},
 	{"permissions",
-		Cell{ReadsOnly, "harness show permissions lists settings.json's rules"},
-		Cell{ReadsOnly, "harness show permissions lists config.toml's approval settings and rules"},
+		Cell{Syncs, "vault sync and doctor --fix merge settings.json's allow, ask and deny rules with the vault's permissions/claude.json; every other key stays per machine"},
+		Cell{Syncs, "vault sync and doctor --fix merge config.toml's approval_policy and sandbox_mode and rules/default.rules with the vault's permissions/codex.json; other .rules files stay per machine"},
 		Cell{Unsupported, "pi has no permission rules"}},
 	{"mcp",
 		Cell{ReadsOnly, "harness show mcp lists .claude.json's and .mcp.json's servers"},

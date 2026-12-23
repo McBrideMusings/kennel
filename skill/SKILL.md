@@ -33,12 +33,18 @@ and hook scripts that syncs between machines. `kennel help` prints every command
   `kennel build` from a vault recipe (`recipes/<name>.md`): its text lines as written, each
   `@snippets/<name>.md` line replaced by that snippet. Edit the snippet or recipe, never the built
   file: every sync rebuilds it, and a hand-edited built file goes to the Trash first. `kennel vault add <file> --kind recipe` files a recipe.
+- With a `[vault] home`, Claude's `allow`/`ask`/`deny` rules and Codex's `approval_policy`,
+  `sandbox_mode` and `rules/default.rules` sync through the vault's `permissions/` files on
+  every sync and `kennel doctor --fix`. Add or remove a rule in the harness's own file as
+  usual; never hand-copy rules to another machine. A rule naming an absolute path stays on
+  its machine; write a path under the home as `~/…` to share it. A profile with its own
+  settings file syncs with the same profile elsewhere.
 - A skill that needs Python packages lists them in `requirements.txt` at its top and runs
   `~/.local/share/kennel/venvs/<skill>/bin/python`; kennel builds that venv with uv on every
   machine that links the skill. `kennel vault venv <skill>` prints its folder and whether it
   is `current`; `kennel vault venv --build` builds the ones that are not.
 - `kennel harness compat` says what kennel does with each kind of item in Claude, Codex and pi
-  (`links`, `generates`, `reads only`, `unsupported`) and why. Run it before assuming a
+  (`links`, `generates`, `syncs`, `reads only`, `unsupported`) and why. Run it before assuming a
   harness supports something; a command it does not allow exits 1 with that reason.
 
 ## Changing guidance
@@ -63,7 +69,8 @@ and hook scripts that syncs between machines. `kennel help` prints every command
   conflict copies; `kennel doctor` lists each one.
 - When two machines changed the same file, home's version stays in place and this machine's
   goes to `vault/.conflicts/<host>/<path>`. Merge it by hand into the item, then delete the
-  conflict copy; conflict copies are never committed.
+  conflict copy; conflict copies are never committed. A `permissions/` file changed on both
+  sides merges its rules instead.
 
 ## Routes and profiles
 

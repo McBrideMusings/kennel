@@ -531,6 +531,13 @@ func doctorFix(cfg *Config) {
 			}
 		}
 	}
+	if remote, err := vaultRemote(); err == nil && remote != "" {
+		if v, err := openVault(); err != nil {
+			failf("%v", err)
+		} else {
+			v.permissionsAfterSync(cfg, func(s string) { fmt.Fprintln(confirm(), s) })
+		}
+	}
 }
 
 // doctorChecks runs every check; trust adds the Codex hook-trust check, which
@@ -617,6 +624,9 @@ func doctorChecks(cfg *Config, trust bool) *doctorReport {
 
 	r.section("Builds")
 	doctorBuilds(cfg, r)
+
+	r.section("Permissions")
+	doctorPermissions(cfg, r)
 
 	r.section("Routes")
 	lines, err := readRoutes()

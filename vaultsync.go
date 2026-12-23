@@ -230,7 +230,8 @@ func (v *vault) report(explicit bool, pulled, pushed int) {
 }
 
 // mergeHome merges home's main into the vault. When both sides changed a
-// file, home's version stays and this machine's goes to .conflicts/<host>/;
+// file, home's version stays and this machine's goes to .conflicts/<host>/,
+// except a permission file, whose two sets of rules merge;
 // when one side deleted a file the other changed, the change stays.
 func (v *vault) mergeHome() error {
 	if !v.hasRef(homeRef) {
@@ -240,8 +241,10 @@ func (v *vault) mergeHome() error {
 		return err
 	}
 	if _, err := v.git("merge-base", "HEAD", homeRef); err != nil {
-		files, _ := v.git("ls-tree", "-r", "--name-only", "HEAD")
-		if strings.TrimSpace(files) != "" {
+		// Permission files alone do not make a vault: they come from this
+		// machine's settings, and the next sync merges those again.
+		files, _ := v.git("ls-tree", "--name-only", "HEAD")
+		if f := strings.TrimSpace(files); f != "" && f != "permissions" {
 			return fmt.Errorf("this vault and home %s share no history: the vault was made before [vault] home was set", v.remote)
 		}
 		if _, err := v.git("reset", "-q", "--hard", homeRef); err != nil {
@@ -264,7 +267,14 @@ func (v *vault) mergeHome() error {
 		return fmt.Errorf("merge with home stopped: %v", merr)
 	}
 	for p, st := range stages {
+		merged, ok := v.mergePermissions(p, st)
 		switch {
+		case ok:
+			if err := writeFileAtomic(filepath.Join(v.dir, p), merged); err != nil {
+				v.abortMerge()
+				return err
+			}
+			logf("vault sync: %s changed on both sides: rules merged", p)
 		case st[2] && st[3]:
 			saved, err := v.saveOurs(p)
 			if err != nil {
@@ -297,6 +307,26 @@ func (v *vault) mergeHome() error {
 	}
 	_, err = v.git("commit", "-q", "--no-edit", "-m", "merge home (conflicts kept)")
 	return err
+}
+
+// mergePermissions merges a permission file both sides changed; ok is false
+// for any other path, and for a version that does not decode.
+func (v *vault) mergePermissions(p string, st [4]bool) (merged []byte, ok bool) {
+	if !st[2] || !st[3] || !strings.HasPrefix(p, "permissions/") {
+		return nil, false
+	}
+	var side [4][]byte
+	for n := 1; n <= 3; n++ {
+		if !st[n] {
+			continue
+		}
+		body, err := v.git("cat-file", "blob", fmt.Sprintf(":%d:%s", n, p))
+		if err != nil {
+			return nil, false
+		}
+		side[n] = []byte(body)
+	}
+	return mergeVaultFile(p, side[1], side[2], side[3])
 }
 
 // unmerged maps each conflicted path to the index stages it has: 1 base,

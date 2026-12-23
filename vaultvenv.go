@@ -265,6 +265,7 @@ func (v *vault) afterSync() {
 		return
 	}
 	v.buildsAfterSync(cfg)
+	v.permissionsAfterSync(cfg, func(s string) { fmt.Fprintln(os.Stderr, "kennel: "+s) })
 	venvs, err := v.venvSkills(cfg)
 	if err != nil {
 		logf("vault venv: %v", err)

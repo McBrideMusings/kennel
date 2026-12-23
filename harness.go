@@ -544,11 +544,40 @@ func (sc *harnessScope) permissions(scope string) ([]permissionEntry, error) {
 // codexDecisions maps a Codex rule's decision onto Claude's words.
 var codexDecisions = map[string]string{"allow": "allow", "prompt": "ask", "forbidden": "deny"}
 
-// codexRules reads one Codex .rules file, a Starlark program of
-// prefix_rule(pattern=[...], decision=...) calls, the way Codex does: by
-// running it with prefix_rule defined.
+// codexLocalCalls are the other calls a Codex .rules file can hold; kennel
+// lists them and never syncs them.
+var codexLocalCalls = []string{"network_rule", "host_executable"}
+
+// codexRule is one call in a Codex .rules file; one of codexLocalCalls has
+// only its Text.
+type codexRule struct {
+	Words    []string // the pattern as harness show prints it, alternatives as [a|b]
+	Decision string   // Codex's word: allow, prompt or forbidden
+	Text     string   // the call written back in one canonical line
+}
+
+// codexRules reads one Codex .rules file as harness show lists it.
 func codexRules(path string) ([]permissionEntry, error) {
+	calls, err := codexRuleCalls(path, nil)
+	if err != nil {
+		return nil, err
+	}
 	var out []permissionEntry
+	for _, c := range calls {
+		if c.Words == nil {
+			out = append(out, permissionEntry{Rule: c.Text, Decision: "setting", File: path})
+			continue
+		}
+		out = append(out, permissionEntry{Rule: strings.Join(c.Words, " "), Decision: codexDecisions[c.Decision], File: path})
+	}
+	return out, nil
+}
+
+// codexRuleCalls reads one Codex .rules file, a Starlark program of
+// prefix_rule(pattern=[...], decision=...) calls, the way Codex does: by
+// running it with prefix_rule defined. A nil src reads the file.
+func codexRuleCalls(path string, src []byte) ([]codexRule, error) {
+	var out []codexRule
 	prefixRule := starlark.NewBuiltin("prefix_rule", func(_ *starlark.Thread, fn *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		var pattern *starlark.List
 		var decision starlark.String = "allow"
@@ -582,15 +611,41 @@ func codexRules(path string) ([]permissionEntry, error) {
 				return nil, fmt.Errorf("pattern word %d has type %s, want string or list", i+1, v.Type())
 			}
 		}
-		d, ok := codexDecisions[string(decision)]
-		if !ok {
+		if _, ok := codexDecisions[string(decision)]; !ok {
 			return nil, fmt.Errorf("unknown decision %q", string(decision))
 		}
-		out = append(out, permissionEntry{Rule: strings.Join(words, " "), Decision: d, File: path})
+		text := "prefix_rule(pattern=" + pattern.String() + ", decision=" + decision.String()
+		for _, kw := range []struct {
+			name string
+			v    starlark.Value
+		}{{"justification", justification}, {"match", match}, {"not_match", notMatch}} {
+			if kw.v != nil {
+				text += ", " + kw.name + "=" + kw.v.String()
+			}
+		}
+		out = append(out, codexRule{Words: words, Decision: string(decision), Text: text + ")"})
 		return starlark.None, nil
 	})
 	thread := &starlark.Thread{Name: "rules"}
-	if _, err := starlark.ExecFile(thread, path, nil, starlark.StringDict{"prefix_rule": prefixRule}); err != nil {
+	defs := starlark.StringDict{"prefix_rule": prefixRule}
+	for _, name := range codexLocalCalls {
+		defs[name] = starlark.NewBuiltin(name, func(_ *starlark.Thread, fn *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+			var parts []string
+			for _, a := range args {
+				parts = append(parts, a.String())
+			}
+			for _, kw := range kwargs {
+				parts = append(parts, string(kw[0].(starlark.String))+"="+kw[1].String())
+			}
+			out = append(out, codexRule{Text: fn.Name() + "(" + strings.Join(parts, ", ") + ")"})
+			return starlark.None, nil
+		})
+	}
+	var in any
+	if src != nil {
+		in = src
+	}
+	if _, err := starlark.ExecFile(thread, path, in, defs); err != nil {
 		return nil, fmt.Errorf("%s: %v", tilde(path), err)
 	}
 	return out, nil

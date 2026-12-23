@@ -179,12 +179,13 @@ link goes is reported as blocked and left alone. Profile homes need nothing extr
 
 `kennel doctor` checks this machine against the config and changes nothing: the config, each
 profile home's shared links, each share link, the files kennel writes into each harness (its
-setup), the vault, each Claude plugin, each `[builds]` file, the routes and this shell's variables. It exits 1 on any problem and names
+setup), the vault, each Claude plugin, each `[builds]` file, the synced permission rules, the routes and this shell's variables. It exits 1 on any problem and names
 the fix; `--json` prints the same report for scripts.
 
 `kennel doctor --fix` first makes every safe create the checks ask for: each profile home and
 its shared links, each share link (recorded in the links record), each setup file below,
-written only when its bytes change, and each `[builds]` file (see [Builds](#builds)). It never moves or deletes anything; what it cannot fix
+written only when its bytes change, each `[builds]` file (see [Builds](#builds)), and, with a
+`[vault] home`, the permission rules (see [Permissions](#permissions)). It never moves or deletes a file; what it cannot fix
 stays a `FAIL` in the report it prints after. Its writes go to stderr and the report to
 stdout. Run it on every machine after installing or upgrading kennel or editing the config.
 
@@ -317,9 +318,9 @@ prompt section in `before_agent_start`, so the model has it from the first turn.
 
 ## Vault
 
-The vault keeps skills, snippets, hook scripts, status line scripts and recipes, with every change committed. It lives in
+The vault keeps skills, snippets, hook scripts, status line scripts, recipes and the synced permission rules (see [Permissions](#permissions)), with every change committed. It lives in
 `~/.local/share/kennel/` (`$XDG_DATA_HOME/kennel/` when set): the files in `vault/`
-(`skills/<name>/`, `snippets/<name>.md`, `hooks/<name>`, `statuslines/<name>`, `recipes/<name>.md`) and their history in `vault.git/`
+(`skills/<name>/`, `snippets/<name>.md`, `hooks/<name>`, `statuslines/<name>`, `recipes/<name>.md`, `permissions/<name>.json`) and their history in `vault.git/`
 beside it, so the folder holds no `.git`.
 
 With a home set, every machine's vault syncs with one git repository, such as a bare
@@ -337,11 +338,13 @@ a home starts from home's history. When home is unreachable the local commits st
 next sync sends them; `vault sync` itself exits 1, other commands carry on. When two machines
 changed the same lines of a file, home's version stays in place and this machine's goes to
 `vault/.conflicts/<host>/<path>` (`.1`, `.2` … for later ones), which is never committed; a
-file deleted on one side and edited on the other keeps the edit. A vault that already had
-files before its home was set shares no history with home, and sync refuses it.
+file deleted on one side and edited on the other keeps the edit. A permission file changed on
+both sides merges its rules instead. A vault that already had
+files before its home was set shares no history with home, and sync refuses it, unless those
+files are all permission files.
 
 Items sync one at a time: the vault holds every machine's items, and a machine uses one only
-once `vault install` links it. An entry in a harness folder that is not a link into the vault,
+once `vault install` links it; the permission rules need no install. An entry in a harness folder that is not a link into the vault,
 such as a per-machine variant of a skill, is never touched by join, sync or install. When home
 removes an item a link on this machine points at, the sync that removes it prints the link and
 its two fixes: `kennel vault unlink <path>` keeps a copy of the item as it was, removing the link
@@ -416,6 +419,46 @@ The edit hook is `kennel hook vault`, which `kennel doctor --fix` wires into Cla
 (matching `apply_patch` too, one call per file) and pi. `kennel hook` sets `KENNEL_HARNESS`
 to `codex` or `pi`, which the commit message names beside the session id; under Claude it
 is `claude`.
+
+### Permissions
+
+With a `[vault] home`, the permission rules of Claude and Codex travel between machines. The
+vault holds one file per harness:
+
+```json
+{
+  "allow": ["Edit(~/work/**)", "Monitor"],
+  "ask": [],
+  "deny": []
+}
+```
+
+That is `permissions/claude.json`: the `allow`, `ask` and `deny` lists of Claude's
+`settings.json` in its base home. `permissions/codex.json` holds Codex's `approval_policy` and
+`sandbox_mode` from `config.toml` and the rules in `rules/default.rules`, the file Codex adds
+to when you approve a command for good, each as one `prefix_rule(...)` line. Every other key
+(hooks, env, `defaultMode`, `additionalDirectories`) and every other `.rules` file stays on its
+machine.
+
+A profile whose home holds its own `settings.json`, `config.toml` or `rules` folder syncs it with
+the same profile on other machines, through a file of its own such as
+`permissions/claude-work.json`; its rules never mix with the base home's. A profile home that
+links the base's file uses the base's rules.
+
+After every vault sync and in `kennel doctor --fix`, kennel merges each home's rules with
+the vault's. It keeps the set this machine last synced in
+`~/.local/share/kennel/permissions-synced.json`, so a rule added here goes into the vault, a
+rule removed here leaves it, and every other change comes from the vault. A machine that has
+never synced adds its rules to the vault's and takes the vault's settings, and a file that is
+missing takes the vault's rules and removes none. When two machines change their rules at the
+same time, the next sync keeps both changes.
+
+The vault holds a rule's path under the home from `~` (`Edit(//home/me/work/**)` is
+`Edit(~/work/**)`), which Claude reads on every machine. A rule that names any other absolute
+path, such as `Read(//srv/data/**)` or `Bash(/home/me/bin/x:*)`, stays on its machine, as do
+Codex's `network_rule` and `host_executable` calls and an `approval_policy` written as a table.
+A file keeps its own order, spelling and comments: kennel only takes out rules and adds rules
+at the end. `kennel doctor`'s Permissions section says which side is behind.
 
 ## Reading what a harness gets
 
@@ -516,7 +559,7 @@ minutes, so a lone `5m` is five minutes. Expired rows are deleted on the next `c
 
 `kennel harness compat` prints what kennel does with each syncable element (skills, plugins, snippets, hook
 scripts, status lines, guidance, permissions, MCP servers, the kennel skill) in Claude, Codex
-and pi: `links`, `generates`, `reads only` or `unsupported`, each with its reason;
+and pi: `links`, `generates`, `syncs`, `reads only` or `unsupported`, each with its reason;
 `kennel harness compat --json` prints the same table as JSON. The table follows how each harness
 works, so no config changes it. A command asked to do what a cell does not allow, such as
 `vault install` of a snippet, exits 1 naming the cell and its reason.
