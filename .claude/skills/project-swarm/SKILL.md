@@ -5,8 +5,9 @@ description: "kennel: how swarm workers build and test it side by side — heavy
 
 # kennel swarm worker
 
-- **Heavy commands:** none. `just test` (`go vet` + `go test`) finishes in about a second;
-  run it freely.
+- **Heavy commands:** `just test` (`go vet` + `go test`) takes about 20 seconds on an idle
+  machine and minutes on a loaded one; its limit is 30 minutes. While editing, run only the
+  tests you touch (`just test -run <name>`), and the full suite once before the commit.
 - **Shared, never touch:** the real `~/.config/kennel/`, `~/.local/share/kennel/` (the
   vault), `~/.zshrc`, `~/go/bin/kennel` and every profile home. `just install`, `kennel doctor --fix`
   and `kennel vault add` without a sandbox write to them, and `just install` also replaces
