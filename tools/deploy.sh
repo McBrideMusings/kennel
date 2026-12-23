@@ -70,10 +70,10 @@ for entry in $KENNEL_HOSTS; do
     failed=1
     continue
   fi
-  want=$(shasum -a 256 "$bin" | cut -d' ' -f1)
+  want=$({ sha256sum "$bin" 2>/dev/null || shasum -a 256 "$bin"; } | cut -d' ' -f1)
   # Upload beside the old binary, run it once, then rename, so the old kennel stays until the
   # new one has run there and a running kennel is never half-written.
-  swap='~/go/bin/.kennel.new compat >/dev/null && mv ~/go/bin/.kennel.new ~/go/bin/kennel && { sha256sum ~/go/bin/kennel 2>/dev/null || shasum -a 256 ~/go/bin/kennel; }'
+  swap='~/go/bin/.kennel.new harness compat >/dev/null && mv ~/go/bin/.kennel.new ~/go/bin/kennel && { sha256sum ~/go/bin/kennel 2>/dev/null || shasum -a 256 ~/go/bin/kennel; }'
   got=""
   if ssh -o BatchMode=yes "$target" 'mkdir -p ~/go/bin' && scp -q "$bin" "$target:go/bin/.kennel.new"; then
     got=$(ssh -o BatchMode=yes "$target" "$swap" | cut -d' ' -f1) || got=""
