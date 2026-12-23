@@ -184,8 +184,8 @@ func addRoute(cfg *Config, path string, r routeArgs) int {
 	return 0
 }
 
-// perTool splits a row into one per tool it routes, which is how every command
-// that changes routes prints it. With no tools configured it is the row itself.
+// perTool splits a row into one per tool it routes, which is how the commands
+// that change routes and the listing print it. With no tools configured it is the row itself.
 func perTool(cfg *Config, l routeLine) []routeLine {
 	var out []routeLine
 	for _, t := range l.effectiveTools(cfg) {
@@ -247,7 +247,7 @@ func routeClear(cfg *Config, p string) int {
 	return 0
 }
 
-// routeList prints every assignment.
+// routeList prints every assignment, one line per tool.
 func routeList(cfg *Config) int {
 	lines, err := readRoutes()
 	if err != nil {
@@ -276,14 +276,16 @@ func routeList(cfg *Config) int {
 		if _, ok := cfg.Profiles[l.profile]; !ok {
 			status = " [IGNORED — no such profile]" + status
 		}
-		if unknown := unknownTools(cfg, l); len(unknown) > 0 {
-			status = " [IGNORED for " + strings.Join(unknown, ", ") + " — no such tool]" + status
+		for _, one := range perTool(cfg, l) {
+			shown, note := one.profile, status
+			if len(one.tools) > 0 {
+				shown += " (" + one.tools[0] + ")"
+			}
+			if unknown := unknownTools(cfg, one); len(unknown) > 0 {
+				note = " [IGNORED for " + unknown[0] + " — no such tool]" + note
+			}
+			fmt.Printf("  %-45s → %s%s\n", one.path, shown, note)
 		}
-		shown := l.profile
-		if len(l.tools) > 0 {
-			shown += " (" + strings.Join(l.tools, ", ") + ")"
-		}
-		fmt.Printf("  %-45s → %s%s\n", l.path, shown, status)
 	}
 	if !any {
 		fmt.Println("  (none)")

@@ -36,7 +36,7 @@ EOF
 check "route with a path" "$BIN" route work "$S/Work"
 check "route with a duration" "$BIN" route personal "$S/Work/repo/sub" 3d
 check "route with a last day" "$BIN" route personal "$S/Work/dated" 2999-01-01
-check "route with a weekday ends at midnight after it" bash -c "'$BIN' route personal '$S/Work/wd' wed >/dev/null && '$BIN' route --all | grep -Eq 'Work/wd +→ personal \\[until [0-9-]{10} 00:00\\]'"
+check "route with a weekday ends at midnight after it" bash -c "'$BIN' route personal '$S/Work/wd' wed >/dev/null && '$BIN' route --all | grep -Eq 'Work/wd +→ personal \\(claude\\) \\[until [0-9-]{10} 00:00\\]'"
 check "a phrase is refused" bash -c "! '$BIN' route personal '$S/Work/x' tomorrow"
 check "billing is refused" bash -c "! '$BIN' route personal '$S/Work/x' billing"
 check "a bare folder name is refused with ./" bash -c "cd '$S' && '$BIN' route work Work 2>&1 | grep -q './Work'"
@@ -59,7 +59,7 @@ check "a path after a tool is refused" bash -c "cd '$S/Work/repo' && '$BIN' rout
 mkdir -p "$S/Plain" "$S/Work/dated"
 check "route work / routes an unrouted folder" bash -c "'$BIN' route work / 2d >/dev/null && cd '$S/Plain' && '$BIN' env | grep -q \"CLAUDE_CONFIG_DIR='$S/.claude-work'\""
 check "a longer route beats the default" bash -c "cd '$S/Work/dated' && '$BIN' env | grep -q '^unset CLAUDE_CONFIG_DIR'"
-check "route --all shows the default" bash -c "'$BIN' route --all | grep -Eq '^  / +→ work \\[until '"
+check "route --all shows the default" bash -c "'$BIN' route --all | grep -Eq '^  / +→ work \\(pi\\) \\[until '"
 check "route --clear / clears the default" bash -c "'$BIN' route --clear / >/dev/null && cd '$S/Plain' && '$BIN' env | grep -q '^unset CLAUDE_CONFIG_DIR'"
 check "doctor fails before setup" bash -c "! '$BIN' doctor | grep -q 'claude hooks: .* is current'"
 check "doctor --fix creates homes" bash -c "'$BIN' doctor --fix >/dev/null 2>&1; test -d '$S/.codex-work'"

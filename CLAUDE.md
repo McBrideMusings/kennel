@@ -19,7 +19,7 @@ Go CLI that routes directories to coding-agent profiles; see README.md for the m
   `context.go` is `[contexts]`, `kennel context` and the session-start hook `kennel hook context`, `contextrex.go` is `kennel context rex-place`,
   `profileenv.go` holds `[env.<profile>]`, the variables `kennel env` exports from a dotenv file and `kennel route` lists by name,
   `main.go` holds the commands, `kennel doctor` and the zsh hook.
-- `route` and `route --clear` print one line per tool they change (`perTool`); `env` prints none.
+- `route`, `route --clear` and `route --all` print one line per tool (`perTool`); `env` prints none.
 - `kennel env` runs on every `cd` in every shell. Keep it to one config read, one routes
   read and one `git rev-parse`.
 - `kennel doctor` checks and writes nothing; its Codex trust check starts `codex app-server` only in a home Codex has already run in, since app-server makes its state files in a fresh one; `doctor --fix` (profile links, share links, setup files, builds, permission rules) never moves or deletes a file; it reports and exits 1.

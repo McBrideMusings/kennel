@@ -79,9 +79,10 @@ and hook scripts that syncs between machines. `kennel help` prints every command
   holds one assignment per tool, so a new one replaces the old. The path `/` routes every folder
   with no route of its own. `kennel route --clear [<path>]` removes the assignment on that one
   directory. `kennel route` prints the profile and homes this folder gets and the rows that give
-  them; `kennel route --all` lists every assignment. `kennel profile` lists the profiles and the
-  folder each uses for each tool; `kennel status` is one screen of route, vault sync and doctor's
-  problem count. The shell hook applies a route on every `cd`.
+  them; `kennel route --all` lists every assignment, one line per tool.
+  `kennel profile` lists the profiles and the folder each uses for each tool; `kennel status` is
+  one screen of route, vault sync and doctor's problem count. The shell hook applies a route on
+  every `cd`.
 - `kennel harness show <skills|guidance|permissions|hooks|mcp> [--scope global|<dir>]
   [--harness claude|codex|pi]` prints what one harness gets in a scope.
 

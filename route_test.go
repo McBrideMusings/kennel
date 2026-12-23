@@ -140,8 +140,20 @@ func TestRouteShowAndAll(t *testing.T) {
 		t.Errorf("bare route exit %d:\n%s", code, out)
 	}
 	out, _ = quiet(t, func() int { return cmdRoute(cfg, []string{"--all"}) })
-	if !strings.Contains(out, "~/Work") || !strings.Contains(out, "→ work") {
-		t.Errorf("route --all:\n%s", out)
+	if strings.Count(out, "→ work (claude)\n") != 1 || strings.Count(out, "→ work (codex)\n") != 1 || strings.Contains(out, "→ work\n") {
+		t.Errorf("route --all for a row naming no tool, want a claude and a codex line:\n%s", out)
+	}
+
+	os.WriteFile(routesPath(), []byte("~/Work work:claude,gone\n~/Old nobody:codex 2000-01-01\n"), 0o644)
+	out, _ = quiet(t, func() int { return cmdRoute(cfg, []string{"--all"}) })
+	for _, want := range []string{
+		"→ work (claude)\n",
+		"→ work (gone) [IGNORED for gone — no such tool]\n",
+		"→ nobody (codex) [IGNORED — no such profile] [EXPIRED ",
+	} {
+		if strings.Count(out, want) != 1 {
+			t.Errorf("route --all lacks one %q:\n%s", want, out)
+		}
 	}
 }
 

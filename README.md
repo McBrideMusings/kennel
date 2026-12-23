@@ -533,7 +533,7 @@ kennel route work ~/Work                # a path; it starts with /, ~ or .
 kennel route work ~/Projects/client-x claude 1w
 kennel route --clear ~/Projects/client-x
 kennel route                            # what this folder gets, and the rows that give it
-kennel route --all                      # every assignment
+kennel route --all                      # every assignment, one line per tool
 ```
 
 `kennel route <profile> [<path>] [tool...] [<end>]` assigns, and prints one line per tool,
